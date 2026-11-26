@@ -30,7 +30,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
     if (k === 'class') n.className = v;
-    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k === 'onclick') n.onclick = v;
     else if (k === 'text') n.textContent = v;
     else n.setAttribute(k, v === true ? '' : String(v));
   }
@@ -43,6 +43,68 @@ const keyText = (code) => KEY_TEXT[code] ?? code?.replace(/^Key/, '');
 const meterText = (p) => (p ? `${Math.round(p[0])}/${Math.round(p[1])}` : '—');
 const km = (m) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`);
 const hdg = (rad) => `${String(degrees(rad)).padStart(3, '0')}° ${cardinal(rad)}`;
+
+// Keep controls mounted while the server updates bearings, crew and reload times.
+// A button must retain its identity from pointer-down to pointer-up and across Tab presses.
+function viewKey(node) {
+  if (node.nodeType !== 1) return node.nodeName;
+  const id = node.dataset.sailAction ?? node.dataset.port ?? node.dataset.crewId ?? node.dataset.group ??
+    node.getAttribute('aria-label') ?? node.className;
+  return node.tagName + ':' + id;
+}
+
+function updateChildren(parent, children) {
+  let cursor = parent.firstChild;
+  let remaining;
+  for (const next of children) {
+    const key = viewKey(next);
+    let current = cursor;
+    if (!cursor || viewKey(cursor) !== key) {
+      if (!remaining) {
+        remaining = new Map();
+        for (let n = cursor; n; n = n.nextSibling) remaining.set(viewKey(n), n);
+      }
+      current = remaining.get(key);
+      if (!current) {
+        parent.insertBefore(next, cursor);
+        continue;
+      }
+      if (parent.moveBefore) {
+        parent.moveBefore(current, cursor);
+      } else if (current.matches?.(':focus-within, :active')) {
+        // insertBefore would detach the focused/pressed control on older browsers.
+        // Move its preceding siblings behind it, preserving their order.
+        const after = current.nextSibling;
+        while (cursor !== current) {
+          const sibling = cursor;
+          cursor = cursor.nextSibling;
+          parent.insertBefore(sibling, after);
+        }
+      } else {
+        parent.insertBefore(current, cursor);
+      }
+    }
+    remaining?.delete(key);
+    cursor = current.nextSibling;
+    if (current.nodeType === 3) {
+      if (current.data !== next.data) current.data = next.data;
+      continue;
+    }
+    for (const attr of current.getAttributeNames()) {
+      if (!next.hasAttribute(attr)) current.removeAttribute(attr);
+    }
+    for (const { name, value } of next.attributes) {
+      if (current.getAttribute(name) !== value) current.setAttribute(name, value);
+    }
+    if (current.tagName === 'BUTTON') current.onclick = next.onclick;
+    updateChildren(current, Array.from(next.childNodes));
+  }
+  while (cursor) {
+    const obsolete = cursor;
+    cursor = cursor.nextSibling;
+    obsolete.remove();
+  }
+}
 
 function isTextEntry(t) {
   const tag = t?.tagName;
@@ -73,7 +135,12 @@ export function install(api) {
   const helm = () => !!S.sail?.helm;
   // The camera yaw is in the deck's town frame; turned into a sea bearing it picks the battery you face.
   const lookYaw = () => seaLook(Number.isFinite(api.camera?.yaw) ? api.camera.yaw : null, S.sail?.vessel);
-  const reread = () => { S.sail = S.raw ? readSailing(S.raw, { location: api.location, selfId: selfId() }) : null; };
+  let observedLocation, observedPlayer;
+  function reread() {
+    observedLocation = api.location;
+    observedPlayer = selfId();
+    S.sail = S.raw ? readSailing(S.raw, { location: observedLocation, selfId: observedPlayer }) : null;
+  }
 
   // ---------------------------------------------------------------- sibling panels (shipyard, passage, admiralty)
   // Each registers its own panel. The manifest may install them too, so install only when the panel is missing.
@@ -177,7 +244,7 @@ export function install(api) {
     const b = el('button', {
       type: 'button', class: `sail-btn${primary ? ' sail-btn-primary' : ''}`, 'data-sail-action': a.id,
       'aria-disabled': String(off), 'aria-busy': busy ? 'true' : null, title: a.key ? `${a.label} (${keyText(a.key)})` : a.label,
-      onclick: (e) => { e.preventDefault(); if (b.getAttribute('aria-disabled') !== 'true') runAction(a); },
+      onclick: (e) => { e.preventDefault(); if (e.currentTarget.getAttribute('aria-disabled') !== 'true') runAction(a); },
     }, el('span', { text: busy ? `${a.label}…` : a.label }), a.key ? el('kbd', { text: keyText(a.key) }) : null);
     return b;
   }
@@ -232,13 +299,13 @@ export function install(api) {
       if (notes) kids.push(el('p', { class: 'sail-dim sail-small', text: notes }));
     }
     if (s.helm) kids.push(helmControls(v));
-    hud.plate.replaceChildren(...kids.filter(Boolean));
+    updateChildren(hud.plate, kids.filter(Boolean));
   }
 
   function helmControls(v) {
     const dis = !live();
     const btn = (label, title, onclick, pressed = null) => el('button', {
-      type: 'button', class: 'sail-btn sail-btn-small', title, 'aria-disabled': String(dis), 'aria-pressed': pressed == null ? null : String(pressed),
+      type: 'button', class: 'sail-btn sail-btn-small', title, 'data-sail-action': title, 'aria-disabled': String(dis), 'aria-pressed': pressed == null ? null : String(pressed),
       onclick: (e) => { e.preventDefault(); if (!dis) onclick(); },
     }, label);
     const r = wantRudder();
@@ -292,7 +359,7 @@ export function install(api) {
   function drawStrip() {
     const acts = allActions();
     hud.strip.hidden = !acts.length || !!api.panel;
-    if (!hud.strip.hidden) hud.strip.replaceChildren(...acts.map((a, i) => actButton(a, { primary: i === 0 })));
+    if (!hud.strip.hidden) updateChildren(hud.strip, acts.map((a, i) => actButton(a, { primary: i === 0 })));
   }
 
   let drawQueued = false;
@@ -323,7 +390,7 @@ export function install(api) {
         : s.port ? `On the quay at ${s.port.name}${s.port.region ? `, ${s.port.region}` : ''}.` : 'Not in a port town. Ships sail from harbours.';
     const wrap = el('div', { class: 'tsv-root sail-panel' }, el('header', { class: 'tsv-head' },
       el('div', {}, el('h2', { class: 'tsv-h', text: TITLE }), el('p', { class: 'tsv-dim', text: sub })), staleNote()));
-    if (!s) { root.replaceChildren(wrap); return; }
+    if (!s) { updateChildren(root, [wrap]); return; }
     const cols = el('div', { class: 'tsv-cols' });
 
     const acts = allActions().filter((a) => a.id !== 'ship');
@@ -339,7 +406,7 @@ export function install(api) {
     if (v) {
       const captain = s.role === 'captain';
       cols.append(box('Crew',
-        el('ul', { class: 'tsv-list' }, v.crew.map((c) => el('li', {}, c.name,
+        el('ul', { class: 'tsv-list' }, v.crew.map((c) => el('li', { 'data-crew-id': c.id }, c.name,
           el('span', { class: 'tsv-dim', text: `${c.id === v.helmId ? ' · at the helm' : ''}${c.id === v.ownerId ? ' · captain' : ''}` }),
           captain && c.id !== String(selfId()) && c.id !== v.helmId ? actButton({ id: `give:${c.id}`, label: 'Give helm', verb: 'sailing.helm', args: { give: Number(c.id) } }) : null))),
         captain ? el('div', { class: 'tsv-row' }, actButton({ id: 'party', label: 'Invite to party', run: () => api.openPanel('party') }),
@@ -400,7 +467,7 @@ export function install(api) {
     }
 
     wrap.append(cols);
-    root.replaceChildren(wrap);
+    updateChildren(root, [wrap]);
   }
   api.registerPanel(PANEL_ID, TITLE, (root) => renderPanel(root), { key: SHIP_PANEL, watch: 'none' });
   api.on('panel', (e) => {
@@ -543,7 +610,10 @@ export function install(api) {
   api.on('state', (st) => {
     if (st) arrived();
     if (st === null) { S.raw = null; S.sail = null; S.naval = null; lastPlace = null; }
-    else reread(); // deck or cabin follows the player's location
+    else {
+      if (api.location === observedLocation && selfId() === observedPlayer) return;
+      reread(); // A change of player or deck/cabin can change the available controls.
+    }
     draw();
   });
   let lastFace = null, lastTick = 0;
