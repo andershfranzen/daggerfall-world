@@ -1,97 +1,48 @@
-// Living World & Persistent Followers (§9):
-//   - Pilot town (Daggerfall / Gothway Garden) named residents with deterministic hourly
-//     schedules and building-to-building travel (Home -> Market/Guild -> Tavern -> Home).
-//   - Cross-scene caravan route with stable named actors moving deterministically across
-//     town boundaries, persisted in world state (`livingWorld/caravans`).
+// Living World & Persistent Followers (§9 — Multi-Region Iliac Bay Expansion):
+//   - Multi-region named residents (18 across 7 towns & 5 Iliac Bay regions:
+//     Daggerfall/Gothway Garden, Daggerfall City, Wayrest, Sentinel, Orsinium,
+//     Anticlere & Lainlyn) with deterministic 24-hour schedules.
+//   - 4 cross-region trade caravan routes with stable named wain-masters, guards,
+//     regional stops, and cargo manifests persisted in world state (`livingWorld/caravan:*`).
 //   - Persistent character-specific relationships (`p.rpg.livingWorld.relationships`).
-//   - Recruitable persistent follower (`p.rpg.livingWorld.follower`) with recruit, dismiss,
-//     stance, and recall across doors — cleanly distinct from classic quest escorts and
-//     artifact/conjured allies.
+//   - Recruitable persistent followers across multiple regions (`p.rpg.livingWorld.follower`)
+//     with recruit, dismiss, stance, and recall across doors — cleanly distinct from
+//     classic quest escorts and artifact/conjured allies.
 //
 // Actions:
-//   living.status       {}
-//   living.talk         { residentId, topic? }
-//   living.gift         { residentId, gold? }
-//   living.caravan      {}
+//   living.status       { region? }
+//   living.talk         { residentId, topic?, region? }
+//   living.gift         { residentId, gold?, region? }
+//   living.caravan      { region? }
 //   follower.recruit    { residentId }
 //   follower.dismiss    {}
 //   follower.recall     {}
 //   follower.stance     { stance: 'follow'|'hold'|'guard' }
 //
 // Services (ctx.services.livingWorld):
-//   residentAt, caravanAt, relationshipOf, followerOf, syncFollowerEntity
+//   pilotTown, regions, residents, caravans, residentAt, caravanAt,
+//   residentsInRegion, caravansInRegion, relationshipOf, followerOf,
+//   syncFollowerEntity, statusFor
+
+import {
+  PILOT_TOWN,
+  LIVING_REGIONS,
+  SCHEDULED_RESIDENTS,
+  CARAVAN_ROUTES,
+  extractRegionFromLocation,
+  normalizeRegionKey,
+} from './living-world-data.js';
 
 export const name = 'livingWorld';
 export const WORLD_PREFIX = 'livingWorld/';
-export const PILOT_TOWN = 'town:Daggerfall/Gothway Garden';
-
-export const SCHEDULED_RESIDENTS = Object.freeze([
-  Object.freeze({
-    id: 'res-maren-vell',
-    name: 'Maren Vell',
-    role: 'Quartermaster',
-    homeTown: PILOT_TOWN,
-    recruitable: false,
-    bio: 'Keeps Gothway Garden’s caravan manifests and supply ledgers.',
-    schedule: Object.freeze([
-      { startHour: 0, endHour: 6, building: 'home', place: 'interior:Daggerfall/Gothway Garden/0,0/0', label: 'Maren’s Cottage', x: -8, z: 6 },
-      { startHour: 6, endHour: 17, building: 'market', place: PILOT_TOWN, label: 'Gothway Market Square', x: 6, z: -4 },
-      { startHour: 17, endHour: 22, building: 'tavern', place: 'interior:Daggerfall/Gothway Garden/1,0/2', label: 'The Hedge Tavern', x: 2, z: -2 },
-      { startHour: 22, endHour: 24, building: 'home', place: 'interior:Daggerfall/Gothway Garden/0,0/0', label: 'Maren’s Cottage', x: -8, z: 6 },
-    ]),
-  }),
-  Object.freeze({
-    id: 'res-aldric-thorne',
-    name: 'Aldric Thorne',
-    role: 'Sellsword Companion',
-    homeTown: PILOT_TOWN,
-    recruitable: true,
-    hireGold: 50,
-    minAffinity: 0,
-    combatStyle: 'sword-and-shield',
-    bio: 'A dependable Breton bladesman willing to swear companionship across doors and delves.',
-    schedule: Object.freeze([
-      { startHour: 0, endHour: 7, building: 'tavern', place: 'interior:Daggerfall/Gothway Garden/1,0/2', label: 'The Hedge Tavern', x: 3, z: -3 },
-      { startHour: 7, endHour: 18, building: 'gate', place: PILOT_TOWN, label: 'Gothway North Gate', x: -4, z: -10 },
-      { startHour: 18, endHour: 24, building: 'tavern', place: 'interior:Daggerfall/Gothway Garden/1,0/2', label: 'The Hedge Tavern', x: 3, z: -3 },
-    ]),
-  }),
-  Object.freeze({
-    id: 'res-lyra-ashford',
-    name: 'Lyra Ashford',
-    role: 'Hedge Alchemist',
-    homeTown: PILOT_TOWN,
-    recruitable: true,
-    hireGold: 75,
-    minAffinity: 10,
-    combatStyle: 'restoration-and-frost',
-    bio: 'Collects Iliac herbs by dawn and offers restorative aid to trusted allies.',
-    schedule: Object.freeze([
-      { startHour: 0, endHour: 6, building: 'home', place: 'interior:Daggerfall/Gothway Garden/2,0/5', label: 'Ashford Apothecary', x: 10, z: 8 },
-      { startHour: 6, endHour: 12, building: 'garden', place: PILOT_TOWN, label: 'Gothway Herb Verge', x: 12, z: 4 },
-      { startHour: 12, endHour: 19, building: 'shop', place: 'interior:Daggerfall/Gothway Garden/3,0/16', label: 'General Store', x: 0, z: -2 },
-      { startHour: 19, endHour: 24, building: 'home', place: 'interior:Daggerfall/Gothway Garden/2,0/5', label: 'Ashford Apothecary', x: 10, z: 8 },
-    ]),
-  }),
-]);
-
-export const CARAVAN_ROUTES = Object.freeze([
-  Object.freeze({
-    id: 'caravan-iliac-north',
-    name: 'Gothway–Daggerfall Merchant Train',
-    merchantId: 'caravan-actor-brennan',
-    merchantName: 'Brennan the Wain-Master',
-    guardId: 'caravan-actor-kestrel',
-    guardName: 'Kestrel of the Road',
-    legMinutes: 60, // 1 game hour per stop
-    stops: Object.freeze([
-      Object.freeze({ location: 'town:Daggerfall/Gothway Garden', label: 'Gothway Garden', x: 4, z: -14 }),
-      Object.freeze({ location: 'town:Daggerfall/Daggerfall', label: 'Daggerfall Gate', x: -12, z: 18 }),
-      Object.freeze({ location: 'town:Daggerfall/Aldingwall', label: 'Aldingwall Crossing', x: 8, z: 6 }),
-    ]),
-    goods: Object.freeze(['spices', 'timber', 'iron-ingots']),
-  }),
-]);
+export {
+  PILOT_TOWN,
+  LIVING_REGIONS,
+  SCHEDULED_RESIDENTS,
+  CARAVAN_ROUTES,
+  extractRegionFromLocation,
+  normalizeRegionKey,
+};
 
 const RESIDENT_BY_ID = new Map(SCHEDULED_RESIDENTS.map((r) => [r.id, r]));
 const FOLLOWER_STANCES = new Set(['follow', 'hold', 'guard']);
@@ -105,6 +56,30 @@ export function affinityTier(affinity) {
   return 'Acquaintance';
 }
 
+/** Match a resident against an optional region/town filter. */
+export function residentMatchesRegion(resident, regionQuery) {
+  if (!regionQuery) return true;
+  const raw = String(regionQuery).trim().toLowerCase();
+  if (!raw || raw === 'all' || raw === 'all bay' || raw === 'iliac bay') return true;
+  if (resident.town.toLowerCase() === raw) return true;
+  const canonical = normalizeRegionKey(regionQuery);
+  if (!canonical) return false;
+  return resident.region === canonical;
+}
+
+/** Match a caravan route against an optional region/town filter. */
+export function caravanMatchesRegion(route, regionQuery) {
+  if (!regionQuery) return true;
+  const raw = String(regionQuery).trim().toLowerCase();
+  if (!raw || raw === 'all' || raw === 'all bay' || raw === 'iliac bay') return true;
+  if (route.stops.some((s) => s.label.toLowerCase().includes(raw) || s.location.toLowerCase().includes(raw))) {
+    return true;
+  }
+  const canonical = normalizeRegionKey(regionQuery);
+  if (!canonical) return false;
+  return route.regions.includes(canonical) || route.stops.some((s) => s.region === canonical);
+}
+
 /** Deterministic building/position of a scheduled resident for a given world hour (0..23). */
 export function residentScheduleAt(resident, hour) {
   const h = ((Math.floor(Number(hour) || 0) % 24) + 24) % 24;
@@ -113,9 +88,14 @@ export function residentScheduleAt(resident, hour) {
     id: resident.id,
     name: resident.name,
     role: resident.role,
+    region: resident.region,
+    town: resident.town,
+    homeTown: resident.homeTown,
+    bio: resident.bio,
     recruitable: resident.recruitable,
     hireGold: resident.hireGold ?? 0,
     minAffinity: resident.minAffinity ?? 0,
+    combatStyle: resident.combatStyle ?? null,
     location: slot.place,
     building: slot.building,
     label: slot.label,
@@ -138,6 +118,10 @@ export function caravanStateAt(route, worldMinutes) {
   return {
     id: route.id,
     name: route.name,
+    corridor: route.corridor,
+    regions: [...route.regions],
+    region: stop.region ?? extractRegionFromLocation(stop.location) ?? route.regions[0],
+    nextRegion: nextStop.region ?? extractRegionFromLocation(nextStop.location) ?? route.regions[0],
     actors: [
       { id: route.merchantId, name: route.merchantName, role: 'Caravan Master' },
       { id: route.guardId, name: route.guardName, role: 'Outrider' },
@@ -146,6 +130,13 @@ export function caravanStateAt(route, worldMinutes) {
     stopLabel: stop.label,
     nextLocation: nextStop.location,
     nextLabel: nextStop.label,
+    stopIndex: stopIdx,
+    totalStops,
+    stops: route.stops.map((s) => ({
+      location: s.location,
+      label: s.label,
+      region: s.region ?? extractRegionFromLocation(s.location),
+    })),
     x: stop.x,
     z: stop.z,
     legIndex,
@@ -227,23 +218,77 @@ export function install(ctx) {
     return { ...rel, tier: affinityTier(rel.affinity) };
   }
 
-  function statusFor(p) {
+  function buildRegionSummaries(allResidents, allCaravans) {
+    return LIVING_REGIONS.map((reg) => {
+      const regResidents = allResidents.filter((r) => r.region === reg.id);
+      const regCaravans = allCaravans.filter((c) => c.regions.includes(reg.id));
+      const currentlyHere = allCaravans.filter((c) => c.region === reg.id);
+      return {
+        id: reg.id,
+        label: reg.label,
+        summary: reg.summary,
+        towns: [...reg.towns],
+        residentCount: regResidents.length,
+        recruitableCount: regResidents.filter((r) => r.recruitable).length,
+        caravanCount: regCaravans.length,
+        activeCaravanCount: currentlyHere.length,
+        activeCaravanIds: currentlyHere.map((c) => c.id),
+      };
+    });
+  }
+
+  function resolveFilterRegion(regionArg) {
+    if (regionArg == null) return null;
+    const raw = String(regionArg).trim();
+    if (!raw) return null;
+    const lower = raw.toLowerCase();
+    if (lower === 'all' || lower === 'all bay' || lower === 'iliac bay') return null;
+    return normalizeRegionKey(raw) ?? raw;
+  }
+
+  function statusFor(p, opts = {}) {
     const { minutes, hour } = worldTime();
-    const residents = SCHEDULED_RESIDENTS.map((r) => ({
+    const currentLocation = ctx.location?.(p) ?? p?.rpg?.location ?? PILOT_TOWN;
+    const currentRegion = extractRegionFromLocation(currentLocation) ?? 'Daggerfall';
+    const filterRegion = resolveFilterRegion(opts?.region);
+
+    const allResidents = SCHEDULED_RESIDENTS.map((r) => ({
       ...residentScheduleAt(r, hour),
       relationship: relationshipOf(p, r.id),
     }));
-    const caravans = CARAVAN_ROUTES.map((route) => {
+    const allCaravans = CARAVAN_ROUTES.map((route) => {
       const st = caravanStateAt(route, minutes);
       return { ...st, meta: caravanMeta.get(route.id) ?? { escortsCompleted: 0 } };
     });
+
+    const residents = filterRegion
+      ? allResidents.filter((r) => residentMatchesRegion(r, filterRegion))
+      : allResidents;
+    const caravans = filterRegion
+      ? allCaravans.filter((c) => caravanMatchesRegion(c, filterRegion))
+      : allCaravans;
+
+    const localResidents = allResidents.filter((r) => r.region === currentRegion);
+    const localCaravans = allCaravans.filter((c) => c.regions.includes(currentRegion));
+    const regions = buildRegionSummaries(allResidents, allCaravans);
+    const activeTowns = new Set(SCHEDULED_RESIDENTS.map((r) => r.homeTown));
     const lw = ensureLivingWorldState(p);
+
     return {
       pilotTown: PILOT_TOWN,
+      currentLocation,
+      currentRegion,
+      activeRegion: filterRegion ?? 'all',
       hour,
       minutes,
+      activeTownCount: activeTowns.size,
+      totalResidents: allResidents.length,
+      totalCaravans: allCaravans.length,
+      regions,
       residents,
+      localResidents,
       caravans,
+      localCaravans,
       follower: lw.follower ? { ...lw.follower } : null,
       relationships: Object.fromEntries(
         Object.entries(lw.relationships).map(([id, rel]) => [id, { ...rel, tier: affinityTier(rel.affinity) }]),
@@ -280,20 +325,34 @@ export function install(ctx) {
     removeFollowerEntity(p.id);
   });
 
-  ctx.onAction?.('living.status', (p) => {
-    ctx.notify(p, { kind: 'livingWorld', ...statusFor(p), silent: true });
+  ctx.onAction?.('living.status', (p, args) => {
+    ctx.notify(p, { kind: 'livingWorld', ...statusFor(p, { region: args?.region }), silent: true });
   });
 
-  ctx.onAction?.('living.caravan', (p) => {
+  ctx.onAction?.('living.caravan', (p, args) => {
     const { minutes } = worldTime();
-    const caravans = CARAVAN_ROUTES.map((r) => caravanStateAt(r, minutes));
-    for (const c of caravans) {
-      const meta = caravanMeta.get(c.id) ?? { escortsCompleted: 0 };
-      meta.lastStop = c.location;
-      caravanMeta.set(c.id, meta);
-      ctx.dirtyWorld?.(`${WORLD_PREFIX}caravan:${c.id}`, meta);
-    }
-    ctx.notify(p, { kind: 'livingCaravan', caravans, text: `${caravans[0].name} is currently at ${caravans[0].stopLabel}.` });
+    const filterRegion = resolveFilterRegion(args?.region);
+    const matchingRoutes = filterRegion
+      ? CARAVAN_ROUTES.filter((r) => caravanMatchesRegion(r, filterRegion))
+      : CARAVAN_ROUTES;
+    const caravans = matchingRoutes.map((r) => {
+      const st = caravanStateAt(r, minutes);
+      const meta = caravanMeta.get(r.id) ?? { escortsCompleted: 0 };
+      meta.lastStop = st.location;
+      caravanMeta.set(r.id, meta);
+      ctx.dirtyWorld?.(`${WORLD_PREFIX}caravan:${r.id}`, meta);
+      return { ...st, meta };
+    });
+    const text = caravans.length > 0
+      ? `${caravans[0].name} is currently at ${caravans[0].stopLabel} (${caravans.length} active ${caravans.length === 1 ? 'route' : 'routes'}).`
+      : `No trade caravans currently scheduled for ${filterRegion}.`;
+    ctx.notify(p, {
+      kind: 'livingCaravan',
+      region: filterRegion ?? 'all',
+      caravans,
+      totalCaravans: CARAVAN_ROUTES.length,
+      text,
+    });
   });
 
   ctx.onAction?.('living.talk', (p, args) => {
@@ -310,9 +369,9 @@ export function install(ctx) {
     const sched = residentScheduleAt(res, hour);
     ctx.notify(p, {
       kind: 'livingWorld',
-      ...statusFor(p),
+      ...statusFor(p, { region: args?.region }),
       spokeWith: res.id,
-      text: `${res.name} (${sched.label}): "Good to see you, ${p.name}." (${affinityTier(cur.affinity)}, affinity ${cur.affinity})`,
+      text: `${res.name} (${sched.label}, ${res.town}): "Good to see you, ${p.name}." (${affinityTier(cur.affinity)}, affinity ${cur.affinity})`,
     });
   });
 
@@ -333,7 +392,7 @@ export function install(ctx) {
     lw.relationships[res.id] = cur;
     ctx.notify(p, {
       kind: 'livingWorld',
-      ...statusFor(p),
+      ...statusFor(p, { region: args?.region }),
       text: `${res.name} gladly accepts your ${gold} gold gift (${affinityTier(cur.affinity)}, affinity ${cur.affinity}).`,
     });
   });
@@ -341,7 +400,7 @@ export function install(ctx) {
   ctx.onAction?.('follower.recruit', (p, args) => {
     const res = RESIDENT_BY_ID.get(String(args?.residentId ?? ''));
     if (!res) throw new Error('Companion not found.');
-    if (!res.recruitable) throw new Error(`${res.name} cannot leave their post in ${PILOT_TOWN}.`);
+    if (!res.recruitable) throw new Error(`${res.name} cannot leave their post in ${res.homeTown}.`);
     const lw = ensureLivingWorldState(p);
     if (lw.follower?.active && lw.follower.residentId === res.id) {
       throw new Error(`${res.name} is already accompanying you.`);
@@ -363,6 +422,9 @@ export function install(ctx) {
       residentId: res.id,
       name: res.name,
       role: res.role,
+      region: res.region,
+      town: res.town,
+      homeTown: res.homeTown,
       combatStyle: res.combatStyle,
       active: true,
       stance: 'follow',
@@ -380,7 +442,7 @@ export function install(ctx) {
       kind: 'follower',
       follower: { ...lw.follower },
       entity: ent,
-      text: `${res.name} joins you as a persistent follower.`,
+      text: `${res.name} (${res.town}) joins you as a persistent follower.`,
     });
   });
 
@@ -388,12 +450,13 @@ export function install(ctx) {
     const lw = ensureLivingWorldState(p);
     if (!lw.follower?.active) throw new Error('You have no active follower to dismiss.');
     const oldName = lw.follower.name;
+    const homeTown = lw.follower.homeTown ?? RESIDENT_BY_ID.get(lw.follower.residentId)?.homeTown ?? PILOT_TOWN;
     const prevEnt = ctx.entities?.get(followerEntityId(p.id)) ?? null;
     ctx.dirty(p);
     lw.follower = {
       ...lw.follower,
       active: false,
-      location: PILOT_TOWN,
+      location: homeTown,
       dismissedAt: Math.trunc(ctx.now?.() ?? Date.now()),
     };
     removeFollowerEntity(p.id);
@@ -403,7 +466,7 @@ export function install(ctx) {
     ctx.notify(p, {
       kind: 'follower',
       follower: { ...lw.follower },
-      text: `Dismissed ${oldName}; they have returned to ${PILOT_TOWN}.`,
+      text: `Dismissed ${oldName}; they have returned to ${homeTown}.`,
     });
   });
 
@@ -444,6 +507,7 @@ export function install(ctx) {
 
   services.livingWorld = {
     pilotTown: PILOT_TOWN,
+    regions: LIVING_REGIONS,
     residents: SCHEDULED_RESIDENTS,
     caravans: CARAVAN_ROUTES,
     residentAt: (id, hour = worldTime().hour) => {
@@ -454,6 +518,14 @@ export function install(ctx) {
       const r = CARAVAN_ROUTES.find((c) => c.id === id);
       return r ? caravanStateAt(r, minutes) : null;
     },
+    residentsInRegion: (region, hour = worldTime().hour) =>
+      SCHEDULED_RESIDENTS
+        .filter((r) => residentMatchesRegion(r, region))
+        .map((r) => residentScheduleAt(r, hour)),
+    caravansInRegion: (region, minutes = worldTime().minutes) =>
+      CARAVAN_ROUTES
+        .filter((c) => caravanMatchesRegion(c, region))
+        .map((c) => caravanStateAt(c, minutes)),
     relationshipOf,
     followerOf: (p) => ensureLivingWorldState(p).follower,
     syncFollowerEntity,

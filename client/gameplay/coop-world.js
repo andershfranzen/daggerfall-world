@@ -21,10 +21,46 @@ const DEFAULT_DELVES = Object.freeze([
   { id: 'delve-sentinel-tomb', title: 'Sunken Reliquary of Alik’r', region: "Alik'r Desert", bossName: 'Dune Lich', bossHp: 320, bossMaxHp: 320, participantCount: 0, status: 'open', baseGold: 340, baseRenown: 40, scaling: { participants: 1, hpMultiplier: 1 } },
 ]);
 
+export const LIVING_REGION_PILLS = Object.freeze([
+  { id: 'all', label: 'All Bay' },
+  { id: 'Daggerfall', label: 'Daggerfall' },
+  { id: 'Wayrest', label: 'Wayrest' },
+  { id: 'Sentinel', label: 'Sentinel' },
+  { id: 'Orsinium', label: 'Orsinium' },
+  { id: 'Anticlere', label: 'Anticlere' },
+]);
+
 const DEFAULT_RESIDENTS = Object.freeze([
-  { id: 'res-maren-vell', name: 'Maren Vell', role: 'Quartermaster', label: 'Gothway Market Square', recruitable: false, relationship: { affinity: 0, tier: 'Acquaintance' } },
-  { id: 'res-aldric-thorne', name: 'Aldric Thorne', role: 'Sellsword Companion', label: 'Gothway North Gate', recruitable: true, hireGold: 50, relationship: { affinity: 0, tier: 'Acquaintance' } },
-  { id: 'res-lyra-ashford', name: 'Lyra Ashford', role: 'Hedge Alchemist', label: 'General Store', recruitable: true, hireGold: 75, minAffinity: 10, relationship: { affinity: 0, tier: 'Acquaintance' } },
+  { id: 'res-maren-vell', name: 'Maren Vell', role: 'Quartermaster', region: 'Daggerfall', town: 'Gothway Garden', building: 'market', label: 'Gothway Market Square', bio: 'Keeps Gothway Garden’s caravan manifests and supply ledgers.', recruitable: false, relationship: { affinity: 0, tier: 'Acquaintance' } },
+  { id: 'res-aldric-thorne', name: 'Aldric Thorne', role: 'Sellsword Companion', region: 'Daggerfall', town: 'Gothway Garden', building: 'gate', label: 'Gothway North Gate', bio: 'A dependable Breton bladesman willing to swear companionship across doors and delves.', recruitable: true, hireGold: 50, minAffinity: 0, combatStyle: 'sword-and-shield', relationship: { affinity: 0, tier: 'Acquaintance' } },
+  { id: 'res-lyra-ashford', name: 'Lyra Ashford', role: 'Hedge Alchemist', region: 'Daggerfall', town: 'Gothway Garden', building: 'shop', label: 'General Store', bio: 'Collects Iliac herbs by dawn and offers restorative aid to trusted allies.', recruitable: true, hireGold: 75, minAffinity: 10, combatStyle: 'restoration-and-frost', relationship: { affinity: 0, tier: 'Acquaintance' } },
+]);
+
+const DEFAULT_LIVING_REGIONS = Object.freeze([
+  { id: 'Daggerfall', label: 'Daggerfall', towns: ['Gothway Garden', 'Daggerfall'], residentCount: 7, recruitableCount: 3, caravanCount: 3 },
+  { id: 'Wayrest', label: 'Wayrest', towns: ['Wayrest'], residentCount: 4, recruitableCount: 1, caravanCount: 3 },
+  { id: 'Sentinel', label: 'Sentinel', towns: ['Sentinel'], residentCount: 3, recruitableCount: 1, caravanCount: 1 },
+  { id: 'Orsinium', label: 'Orsinium', towns: ['Orsinium'], residentCount: 2, recruitableCount: 1, caravanCount: 1 },
+  { id: 'Anticlere', label: 'Anticlere', towns: ['Anticlere', 'Lainlyn'], residentCount: 2, recruitableCount: 0, caravanCount: 2 },
+]);
+
+const DEFAULT_CARAVANS = Object.freeze([
+  {
+    id: 'caravan-iliac-north',
+    name: 'Gothway–Daggerfall Merchant Train',
+    corridor: 'Gothway–Daggerfall',
+    region: 'Daggerfall',
+    nextRegion: 'Daggerfall',
+    regions: ['Daggerfall'],
+    actors: [
+      { id: 'caravan-actor-brennan', name: 'Brennan the Wain-Master', role: 'Caravan Master' },
+      { id: 'caravan-actor-kestrel', name: 'Kestrel of the Road', role: 'Outrider' },
+    ],
+    stopLabel: 'Gothway Garden',
+    nextLabel: 'Daggerfall Gate',
+    progress: 0.35,
+    goods: ['spices', 'timber', 'iron-ingots'],
+  },
 ]);
 
 const DEFAULT_PARTY_BOARD = Object.freeze([
@@ -84,12 +120,44 @@ export function coopWorldView(state, cache = {}) {
   const survival = cache.survival ?? rpg.survival ?? {
     enabled: false, food: 100, water: 100, warmth: 100, exposure: 0, rations: 4, waterskin: 4, camp: null, penalties: { warnings: [] },
   };
-  const living = cache.livingWorld ?? {
+  const rawLiving = cache.livingWorld ?? {
     pilotTown: 'town:Daggerfall/Gothway Garden',
+    currentRegion: 'Daggerfall',
+    activeRegion: 'all',
     hour: 12,
+    activeTownCount: 7,
+    totalResidents: 18,
+    totalCaravans: 4,
+    regions: DEFAULT_LIVING_REGIONS,
     residents: DEFAULT_RESIDENTS,
-    caravans: [{ id: 'caravan-iliac-north', name: 'Gothway–Daggerfall Merchant Train', stopLabel: 'Gothway Garden', nextLabel: 'Daggerfall Gate', progress: 0.35 }],
+    caravans: DEFAULT_CARAVANS,
     follower: rpg.livingWorld?.follower ?? null,
+  };
+  const selectedRegion = cache.livingRegion ?? rawLiving.activeRegion ?? 'all';
+  const baseResidents = Array.isArray(rawLiving.residents) ? rawLiving.residents : DEFAULT_RESIDENTS;
+  const baseCaravans = Array.isArray(rawLiving.caravans) ? rawLiving.caravans : DEFAULT_CARAVANS;
+  const matchRegion = (reg, target) => !target || target === 'all' || String(reg || '').toLowerCase() === String(target).toLowerCase();
+  const filteredResidents = selectedRegion === 'all'
+    ? baseResidents
+    : baseResidents.filter((r) => matchRegion(r.region, selectedRegion) || matchRegion(r.town, selectedRegion));
+  const filteredCaravans = selectedRegion === 'all'
+    ? baseCaravans
+    : baseCaravans.filter((c) => {
+      if (Array.isArray(c.regions) && c.regions.some((rg) => matchRegion(rg, selectedRegion))) return true;
+      return matchRegion(c.region, selectedRegion);
+    });
+  const living = {
+    ...rawLiving,
+    activeRegion: selectedRegion,
+    regions: Array.isArray(rawLiving.regions) && rawLiving.regions.length ? rawLiving.regions : DEFAULT_LIVING_REGIONS,
+    activeTownCount: rawLiving.activeTownCount ?? 7,
+    totalResidents: rawLiving.totalResidents ?? baseResidents.length,
+    totalCaravans: rawLiving.totalCaravans ?? baseCaravans.length,
+    residents: baseResidents,
+    caravans: baseCaravans,
+    filteredResidents,
+    filteredCaravans,
+    follower: rawLiving.follower ?? rpg.livingWorld?.follower ?? null,
   };
   const delves = cache.delveBoard ?? DEFAULT_DELVES;
   const partyQuests = cache.partyQuests ?? [];
@@ -133,6 +201,7 @@ export function install(api) {
     status: '',
     cache: {},
     hudEl: null,
+    livingRegion: 'all',
     bountyTargetId: '',
     bountyAmount: '200',
     bountyReason: 'Piracy off Daggerfall',
@@ -159,7 +228,7 @@ export function install(api) {
     act('delve.board', {}, { quiet: true });
     act('partyQuest.sync', {}, { quiet: true });
     act('quest.repair.scan', {}, { quiet: true });
-    act('living.status', {}, { quiet: true });
+    act('living.status', ui.livingRegion === 'all' ? {} : { region: ui.livingRegion }, { quiet: true });
     act('survival.status', {}, { quiet: true });
     act('seaBounty.board', {}, { quiet: true });
     act('endgame.status', {}, { quiet: true });
@@ -202,6 +271,14 @@ export function install(api) {
         break;
       case 'livingWorld':
         ui.cache.livingWorld = ev;
+        if (ev.activeRegion) ui.livingRegion = ev.activeRegion;
+        break;
+      case 'livingCaravan':
+        ui.cache.livingWorld = {
+          ...(ui.cache.livingWorld || {}),
+          caravans: Array.isArray(ev.caravans) ? ev.caravans : ui.cache.livingWorld?.caravans,
+          totalCaravans: ev.totalCaravans ?? ui.cache.livingWorld?.totalCaravans,
+        };
         break;
       case 'follower':
         ui.cache.livingWorld = { ...(ui.cache.livingWorld || {}), follower: ev.follower };
@@ -494,51 +571,188 @@ export function install(api) {
   function renderLivingTab(v) {
     const lv = v.living;
     const follower = lv.follower;
-    const residentCards = (lv.residents ?? DEFAULT_RESIDENTS).map((r) =>
-      el('div', { class: 'cw-item-card' },
+    const activeRegion = ui.livingRegion || lv.activeRegion || 'all';
+    const regionArg = activeRegion === 'all' ? undefined : activeRegion;
+    const hourText = `${String(lv.hour ?? 12).padStart(2, '0')}:00`;
+    const regionSummaryMap = new Map((lv.regions ?? []).map((r) => [r.id, r]));
+
+    const selectRegion = (regionId) => {
+      ui.livingRegion = regionId;
+      ui.cache.livingRegion = regionId;
+      act('living.status', regionId === 'all' ? {} : { region: regionId }, { quiet: true });
+      rerender();
+    };
+
+    const regionPills = el('div', { class: 'cw-region-pills', role: 'group', 'aria-label': 'Filter Living World by region' },
+      LIVING_REGION_PILLS.map((pill) => {
+        const count = pill.id === 'all'
+          ? (lv.totalResidents ?? (lv.residents?.length || 0))
+          : (regionSummaryMap.get(pill.id)?.residentCount ?? 0);
+        return el('button', {
+          type: 'button',
+          class: `cw-region-pill${activeRegion === pill.id ? ' active' : ''}`,
+          'data-living-region': pill.id,
+          'aria-pressed': String(activeRegion === pill.id),
+          onclick: () => selectRegion(pill.id),
+        },
+          el('span', { text: pill.label }),
+          el('span', { class: 'cw-pill-count', text: String(count) }),
+        );
+      }),
+    );
+
+    const visibleResidents = activeRegion === 'all'
+      ? (lv.residents ?? DEFAULT_RESIDENTS)
+      : (lv.filteredResidents ?? lv.residents ?? []);
+
+    const visibleCaravans = activeRegion === 'all'
+      ? (lv.caravans ?? [])
+      : (lv.filteredCaravans ?? lv.caravans ?? []);
+
+    const activeRegionSummary = activeRegion === 'all'
+      ? `Showing all ${visibleResidents.length} scheduled residents across ${lv.activeTownCount ?? 7} Iliac Bay towns.`
+      : (regionSummaryMap.get(activeRegion)?.summary || `Showing scheduled residents in ${activeRegion}.`);
+
+    const residentCards = visibleResidents.map((r) => {
+      const isCurrentFollower = Boolean(follower?.active && follower.residentId === r.id);
+      const townBadge = r.region && r.town && r.region !== r.town
+        ? `${r.region} · ${r.town}`
+        : (r.town || r.region || 'Daggerfall');
+      const cardCls = `cw-resident-card${r.recruitable ? ' is-recruitable' : ''}${isCurrentFollower ? ' is-follower' : ''}`;
+      const affinity = r.relationship?.affinity ?? 0;
+      const tier = r.relationship?.tier ?? 'Acquaintance';
+      const recruitLabel = isCurrentFollower
+        ? 'Active Follower'
+        : `Recruit (${r.hireGold ?? 50}g${r.minAffinity ? `, ${r.minAffinity}+ aff` : ''})`;
+
+      return el('article', { class: cardCls, 'data-resident-id': r.id, 'data-resident-region': r.region || 'Daggerfall' },
         el('div', { class: 'cw-item-head' },
-          el('strong', { text: `${r.name} — ${r.role}` }),
-          el('span', { class: 'cw-badge', text: `${r.relationship?.tier ?? 'Acquaintance'} (${r.relationship?.affinity ?? 0})` }),
+          el('div', {},
+            el('strong', { class: 'cw-resident-name', text: r.name }),
+            el('div', { class: 'cw-resident-role', text: r.role }),
+          ),
+          el('span', { class: 'cw-badge', text: `${tier} (${affinity})` }),
         ),
-        el('div', { class: 'cw-muted', text: `Scheduled now: ${r.label} (${String(lv.hour ?? 12).padStart(2, '0')}:00)` }),
         el('div', { class: 'cw-row' },
-          el('button', { type: 'button', class: 'cw-btn', text: 'Talk (+Affinity)', onclick: () => act('living.talk', { residentId: r.id }) }),
-          el('button', { type: 'button', class: 'cw-btn', text: 'Gift 15g', onclick: () => act('living.gift', { residentId: r.id, gold: 15 }) }),
-          r.recruitable && el('button', { type: 'button', class: 'cw-btn primary', text: `Recruit Follower (${r.hireGold ?? 50}g)`, onclick: () => act('follower.recruit', { residentId: r.id }) }),
+          el('span', { class: 'cw-tag', text: townBadge }),
+          r.recruitable && el('span', { class: 'cw-tag companion', text: r.combatStyle ? `Companion · ${r.combatStyle}` : 'Companion' }),
         ),
-      ),
-    );
+        el('div', { class: 'cw-resident-loc', text: `${hourText} · ${r.label}${r.building ? ` (${r.building})` : ''}` }),
+        r.bio && el('div', { class: 'cw-resident-bio', text: r.bio }),
+        el('div', { class: 'cw-row' },
+          el('button', { type: 'button', class: 'cw-btn-sm', text: 'Talk (+Affinity)', onclick: () => act('living.talk', regionArg ? { residentId: r.id, region: regionArg } : { residentId: r.id }) }),
+          el('button', { type: 'button', class: 'cw-btn-sm', text: 'Gift 15g', onclick: () => act('living.gift', regionArg ? { residentId: r.id, gold: 15, region: regionArg } : { residentId: r.id, gold: 15 }) }),
+          r.recruitable && el('button', {
+            type: 'button',
+            class: `cw-btn-sm${isCurrentFollower ? '' : ' primary'}`,
+            disabled: isCurrentFollower,
+            text: recruitLabel,
+            onclick: () => act('follower.recruit', { residentId: r.id }),
+          }),
+        ),
+      );
+    });
 
-    const caravanCards = (lv.caravans ?? []).map((c) =>
-      el('div', { class: 'cw-meta-box' },
-        el('strong', { text: c.name }),
-        el('div', { text: `Current Stop: ${c.stopLabel} → Next: ${c.nextLabel} (${Math.round((c.progress ?? 0) * 100)}% leg)` }),
-      ),
-    );
-
-    return el('div', { class: 'cw-grid' },
-      el('section', { class: 'cw-card' },
-        el('h3', { text: 'Pilot Town Residents (Gothway Garden)' }),
-        ...residentCards,
-      ),
-      el('section', { class: 'cw-card' },
-        el('h3', { text: 'Persistent Follower Controls' }),
-        follower
-          ? el('div', { class: 'cw-meta-box' },
-            el('strong', { text: `${follower.name} (${follower.active ? 'Active' : 'Dismissed'})` }),
-            el('div', { text: `Role: ${follower.role} · Stance: ${follower.stance} · Location: ${follower.location}` }),
-            el('div', { class: 'cw-row' },
-              el('button', { type: 'button', class: 'cw-btn primary', text: 'Recall Across Doors', onclick: () => act('follower.recall', {}) }),
-              el('button', { type: 'button', class: 'cw-btn', text: 'Follow', onclick: () => act('follower.stance', { stance: 'follow' }) }),
-              el('button', { type: 'button', class: 'cw-btn', text: 'Hold', onclick: () => act('follower.stance', { stance: 'hold' }) }),
-              el('button', { type: 'button', class: 'cw-btn', text: 'Guard', onclick: () => act('follower.stance', { stance: 'guard' }) }),
-              el('button', { type: 'button', class: 'cw-btn', text: 'Dismiss', onclick: () => act('follower.dismiss', {}) }),
-            ),
+    const formatGood = (g) => String(g || '').replace(/-/g, ' ');
+    const caravanCards = visibleCaravans.map((c) => {
+      const pct = Math.max(0, Math.min(100, Math.round((c.progress ?? 0) * 100)));
+      const master = c.actors?.[0]?.name || 'Wain-Master';
+      const guard = c.actors?.[1]?.name || 'Outrider';
+      const stops = Array.isArray(c.stops) && c.stops.length
+        ? c.stops
+        : [
+          { label: c.stopLabel, region: c.region },
+          { label: c.nextLabel, region: c.nextRegion || c.region },
+        ];
+      return el('div', { class: 'cw-caravan-card', 'data-caravan-id': c.id },
+        el('div', { class: 'cw-item-head' },
+          el('strong', { text: c.name }),
+          el('span', { class: 'cw-badge', text: c.region || 'Iliac Bay' }),
+        ),
+        el('div', { class: 'cw-caravan-crew', text: `Master: ${master} · Guard: ${guard}` }),
+        el('div', { class: 'cw-meter cw-caravan' },
+          el('div', { class: 'cw-meter-head' },
+            el('span', { text: `${c.stopLabel} → ${c.nextLabel}` }),
+            el('span', { text: `${pct}% leg` }),
+          ),
+          el('div', { class: 'cw-meter-track' }, el('div', { class: 'cw-meter-fill', style: `width:${pct}%` })),
+        ),
+        el('div', { class: 'cw-caravan-stops' },
+          stops.map((st, idx) => [
+            idx > 0 ? el('span', { text: '→' }) : null,
+            el('span', {
+              class: `cw-stop-chip${st.label === c.stopLabel ? ' current' : ''}`,
+              text: st.label,
+            }),
+          ]),
+        ),
+        Array.isArray(c.goods) && c.goods.length
+          ? el('div', { class: 'cw-cargo-row' },
+            c.goods.map((g) => el('span', { class: 'cw-cargo-chip', text: formatGood(g) })),
           )
-          : el('p', { class: 'cw-muted', text: 'No persistent follower recruited yet. Recruit Aldric Thorne or Lyra Ashford from Gothway Garden.' }),
-        el('h3', { text: 'Cross-Scene Caravan Route' }),
-        ...caravanCards,
-        el('button', { type: 'button', class: 'cw-btn', text: 'Check Caravan Manifest', onclick: () => act('living.caravan', {}) }),
+          : null,
+      );
+    });
+
+    return el('div', { class: 'cw-lw-wrap', 'data-living-world': '' },
+      el('section', { class: 'cw-lw-banner' },
+        el('div', { class: 'cw-lw-banner-top' },
+          el('h3', { text: 'Iliac Bay Living World' }),
+          el('div', { class: 'cw-lw-stats' },
+            el('span', { class: 'cw-stat-pill', text: `Time ${hourText}` }),
+            el('span', { class: 'cw-stat-pill', text: `Current Region: ${lv.currentRegion || 'Daggerfall'}` }),
+            el('span', { class: 'cw-stat-pill', text: `${lv.activeTownCount ?? 7} Active Towns` }),
+            el('span', { class: 'cw-stat-pill', text: `${lv.totalResidents ?? visibleResidents.length} Residents` }),
+            el('span', { class: 'cw-stat-pill', text: `${lv.totalCaravans ?? visibleCaravans.length} Trade Caravans` }),
+          ),
+        ),
+        regionPills,
+        el('p', { class: 'cw-muted', text: activeRegionSummary }),
+      ),
+      el('div', { class: 'cw-lw-columns' },
+        el('section', { class: 'cw-card' },
+          el('div', { class: 'cw-item-head' },
+            el('h3', { text: activeRegion === 'all' ? 'Iliac Bay Scheduled Residents' : `${activeRegion} Residents & Schedules` }),
+            el('span', { class: 'cw-badge', text: `${visibleResidents.length} shown` }),
+          ),
+          residentCards.length
+            ? el('div', { class: 'cw-resident-grid' }, ...residentCards)
+            : el('p', { class: 'cw-muted', text: 'No scheduled residents match this region filter.' }),
+        ),
+        el('div', { class: 'cw-stack' },
+          el('section', { class: 'cw-card' },
+            el('h3', { text: 'Persistent Follower Controls' }),
+            follower
+              ? el('div', { class: 'cw-meta-box' },
+                el('strong', { text: `${follower.name} (${follower.active ? 'Active' : 'Dismissed'})` }),
+                el('div', { text: `${follower.role}${follower.town ? ` · Hails from ${follower.town}` : ''}` }),
+                el('div', { text: `Stance: ${follower.stance} · Location: ${follower.location}` }),
+                el('div', { class: 'cw-row' },
+                  el('button', { type: 'button', class: 'cw-btn primary', text: 'Recall Across Doors', onclick: () => act('follower.recall', {}) }),
+                  el('button', { type: 'button', class: 'cw-btn', text: 'Follow', onclick: () => act('follower.stance', { stance: 'follow' }) }),
+                  el('button', { type: 'button', class: 'cw-btn', text: 'Hold', onclick: () => act('follower.stance', { stance: 'hold' }) }),
+                  el('button', { type: 'button', class: 'cw-btn', text: 'Guard', onclick: () => act('follower.stance', { stance: 'guard' }) }),
+                  el('button', { type: 'button', class: 'cw-btn', text: 'Dismiss', onclick: () => act('follower.dismiss', {}) }),
+                ),
+              )
+              : el('p', { class: 'cw-muted', text: 'No persistent follower recruited yet. Build affinity and recruit companions across Daggerfall, Wayrest, Sentinel, or Orsinium.' }),
+          ),
+          el('section', { class: 'cw-card' },
+            el('div', { class: 'cw-item-head' },
+              el('h3', { text: 'Regional Trade Caravans' }),
+              el('span', { class: 'cw-badge', text: `${visibleCaravans.length} active` }),
+            ),
+            caravanCards.length
+              ? el('div', { class: 'cw-stack' }, ...caravanCards)
+              : el('p', { class: 'cw-muted', text: 'No caravans currently pass through this filter.' }),
+            el('button', {
+              type: 'button',
+              class: 'cw-btn',
+              text: 'Check Caravan Manifest',
+              onclick: () => act('living.caravan', regionArg ? { region: regionArg } : {}),
+            }),
+          ),
+        ),
       ),
     );
   }
