@@ -131,6 +131,7 @@ jobs:
       - name: Publish desktop packages to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SHA: ${{ github.sha }}
           GITHUB_REF_TYPE: ${{ github.ref_type }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
@@ -158,9 +159,9 @@ jobs:
             "No Bethesda game data is bundled. On first launch, choose your local \`ARENA2\` folder (or use **Find my install**); it is read locally and never uploaded." \
             "" \
             "*Note: These builds are currently unsigned, so Windows SmartScreen or macOS Gatekeeper may ask for confirmation on first launch.*")"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA" $PRERELEASE_FLAG $LATEST_FLAG
-            gh release upload "$TAG" release-files/* --clobber
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA" $PRERELEASE_FLAG $LATEST_FLAG
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" release-files/* --clobber
           else
-            gh release create "$TAG" release-files/* --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA" $PRERELEASE_FLAG $LATEST_FLAG
+            gh release create "$TAG" release-files/* -R "$GITHUB_REPOSITORY" --title "$TITLE" --notes "$NOTES" --target "$GITHUB_SHA" $PRERELEASE_FLAG $LATEST_FLAG
           fi
