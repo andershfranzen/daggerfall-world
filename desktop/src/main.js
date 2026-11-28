@@ -127,11 +127,16 @@ function loadOffline(reason) {
 }
 
 function loadGame() {
-  if (!win) return;
+  if (!win) return false;
+  if (!arena2.ok) {
+    loadLauncher();
+    return false;
+  }
   active = resolveServer(config.server);
   view = 'game';
   // Failures surface through did-fail-load / did-navigate below.
   win.loadURL(active.playUrl).catch(() => {});
+  return true;
 }
 
 const externalLog = []; // unpackaged test runs record links instead of opening a browser
@@ -418,7 +423,14 @@ function registerIpc() {
     if (OPTION_KEYS.has(key) && typeof value === 'boolean') config = store.update({ [key]: value });
     return launcherState();
   });
-  handle('dfw:launcher:play', APP, () => { loadGame(); });
+  handle('dfw:launcher:play', APP, async () => {
+    await refreshArena2();
+    if (!arena2.ok) {
+      return { ok: false, error: arena2.problem || 'Choose your Daggerfall ARENA2 folder before playing.', state: launcherState() };
+    }
+    loadGame();
+    return { ok: true };
+  });
   handle('dfw:launcher:open-external', APP, (url) => { openExternal(url); });
   handle('dfw:launcher:check-update', APP, runUpdateCheck);
   handle('dfw:launcher:open-update', APP, (url) => openUpdateTarget(url));

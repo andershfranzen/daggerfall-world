@@ -158,7 +158,8 @@ test('selectArena2 reports missing archives and empty / wrong folders', () => {
   assert.ok(selectArena2([]).problem);
   assert.ok(selectArena2([file('a.txt', 'x/a.txt')]).problem);
   const r = selectArena2([file('ARCH3D.BSA', 'arena2/ARCH3D.BSA')]);
-  assert.equal(r.problem, null);
+  assert.match(r.problem, /missing BLOCKS\.BSA, MAPS\.BSA/);
+  assert.deepEqual(r.files, []);
   assert.deepEqual(r.missing, ['BLOCKS.BSA', 'MAPS.BSA']);
 });
 

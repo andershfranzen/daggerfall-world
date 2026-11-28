@@ -331,15 +331,16 @@ test('after a restart the app goes straight into the game with everything rememb
   assert.deepEqual(kept, { cookie: true, storage: 'kept' }, 'session cookies and localStorage persist');
 });
 
-test('forgetting the folder returns the app to asking for it', { skip }, async () => {
+test('forgetting the folder blocks Play and returns the app to requiring ARENA2', { skip }, async () => {
   await page.evaluate(() => { window.dfwDesktop.openLauncher(); });
   await page.waitForSelector('#arena2-forget:not([hidden])');
   await page.click('#arena2-forget');
   await page.waitForFunction(() => document.querySelector('#arena2-status').dataset.state !== 'ready');
   assert.equal(readConfig().arena2Dir, null);
-  await page.click('#play');
-  await page.waitForURL(`${server.origin}/play.html`);
-  await page.waitForFunction(() => /Select the ARENA2 folder/.test(document.querySelector('#data-status')?.textContent ?? ''), null, { timeout: 30000 });
+  assert.equal(await page.isDisabled('#play'), true, 'Play is disabled when no ARENA2 folder is configured');
+  const playRes = await page.evaluate(() => window.dfwLauncher.play());
+  assert.equal(playRes.ok, false, 'dfwLauncher.play() refuses to launch without ARENA2');
+  assert.match(page.url(), /^file:.*\/renderer\/launcher\.html$/);
   assert.deepEqual(await page.evaluate(() => window.dfwDesktop.arena2.manifest()), { ok: false, reason: 'unset' });
   await assert.rejects(page.evaluate(() => window.dfwDesktop.arena2.read('ARCH3D.BSA', 0, 4)));
 });

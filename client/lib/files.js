@@ -52,7 +52,16 @@ export function selectArena2(items) {
     };
   }
   const missing = KEY_FILES.filter((k) => !best.names.has(k));
-  return { files: best.files, dir: best.dir, total, missing, problem: null };
+  if (missing.length) {
+    return {
+      files: [],
+      dir: best.dir,
+      total,
+      missing,
+      problem: `That folder is missing ${missing.join(', ')}. Choose the ARENA2 folder of a complete Daggerfall installation.`,
+    };
+  }
+  return { files: best.files, dir: best.dir, total, missing: [], problem: null };
 }
 
 /** Recursively read a dropped directory (DataTransferItem.webkitGetAsEntry) into {file, path}. */

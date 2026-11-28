@@ -190,8 +190,11 @@ function render(next) {
   }
 
   for (const key of OPTIONS) $(`opt-${key}`).checked = !!state.options[key];
-  ui.play.textContent = a.ok ? 'Play' : 'Play without game data';
-  note(ui.playNote, a.ok ? `Connects to ${state.server.label}.` : 'You can also choose the folder on the game\'s own start screen.');
+  ui.play.disabled = !a.ok;
+  ui.play.textContent = a.ok ? 'Play' : 'Choose ARENA2 folder to play';
+  note(ui.playNote, a.ok
+    ? `Connects to ${state.server.label}.`
+    : 'A valid Daggerfall ARENA2 folder is required before you can play.');
 }
 
 function showFound(list) {
@@ -302,6 +305,10 @@ ui.updateChecksums.addEventListener('click', () => {
 });
 
 ui.play.addEventListener('click', async () => {
+  if (!state?.arena2?.ok) {
+    note(ui.playNote, 'Choose your Daggerfall ARENA2 folder before playing.', true);
+    return;
+  }
   // An address still sitting in the box is confirmed first, so Play never ignores it.
   if (!ui.customRow.hidden && ui.customUrl.value.trim() !== state.server.customUrl) {
     const res = await api.setServer('custom', ui.customUrl.value);
@@ -311,7 +318,11 @@ ui.play.addEventListener('click', async () => {
   }
   ui.play.disabled = true;
   note(ui.playNote, 'Connecting…');
-  api.play();
+  const res = await api.play();
+  if (res && res.ok === false) {
+    if (res.state) render(res.state);
+    note(ui.playNote, res.error || 'Choose your Daggerfall ARENA2 folder before playing.', true);
+  }
 });
 
 (async () => {

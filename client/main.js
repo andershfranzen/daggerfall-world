@@ -183,6 +183,16 @@ function townReadyFor(data) {
   return S.town && S.townData === data;
 }
 
+function hasValidArena2(data = S.data) {
+  return Boolean(
+    data
+    && !data.problem
+    && Array.isArray(data.files)
+    && data.files.length > 0
+    && (!Array.isArray(data.missing) || data.missing.length === 0),
+  );
+}
+
 function selectedActiveCharacter() {
   const chars = S.roster?.characters ?? [];
   const active = chars.filter((c) => c.status === 'active');
@@ -202,11 +212,12 @@ function refreshLanding() {
   const nameOk = signedIn || (guestAllowed && !problem);
   if (!signedIn && ui.name.value && problem) ui.nameNote.textContent = problem;
   else if (!ui.nameNote.dataset.sticky) ui.nameNote.textContent = '';
-  const dataOk = !!(S.data && !S.data.problem);
+  const dataOk = hasValidArena2(S.data);
   let gate = '';
   if (S.auth === 'checking') gate = 'Checking your account…';
   else if (!signedIn && !guestAllowed) gate = 'Sign in or create an account to enter the world.';
-  else if (signedIn) gate = `Signed in as ${S.account.username}.${dataOk || discoveringData ? '' : ' Choose your game folder to continue.'}`;
+  else if (signedIn) gate = `Signed in as ${S.account.username}.${dataOk || discoveringData ? '' : ' Upload your ARENA2 folder below to play.'}`;
+  else if (!dataOk && !discoveringData) gate = 'Upload your Daggerfall ARENA2 folder below to play.';
   ui.accountGate.textContent = gate;
   ui.accountGate.hidden = !gate;
   ui.accountGate.dataset.state = signedIn ? 'signed-in' : S.auth;
@@ -219,7 +230,9 @@ function refreshLanding() {
   const needsSelection = signedIn && S.roster && (allArchived || hasArchivedOnly);
 
   ui.enter.disabled = !(nameOk && dataOk) || S.auth === 'checking' || Boolean(needsSelection);
-  if (signedIn && selected) {
+  if (!dataOk) {
+    ui.enter.textContent = discoveringData ? 'Checking for ARENA2 game files…' : 'Upload ARENA2 folder to play';
+  } else if (signedIn && selected) {
     const isSwitch = Boolean(S.roster?.activeCharacterId && S.roster.activeCharacterId !== selected.id);
     if (isSwitch) {
       ui.enter.textContent = `Switch to ${selected.name}`;
@@ -233,6 +246,9 @@ function refreshLanding() {
   } else {
     const who = signedIn ? ` as ${S.account.username}` : '';
     ui.enter.textContent = dataOk && townReadyFor(S.data) ? `Return to ${S.town.name || 'the world'}${who}` : `Enter the world${who}`;
+  }
+  for (const btn of ui.charSlots?.querySelectorAll?.('button[data-roster-enter="1"]') ?? []) {
+    btn.disabled = !dataOk;
   }
 }
 
@@ -469,15 +485,17 @@ function renderRosterSelector() {
       });
       const resumeBtn = document.createElement('button');
       resumeBtn.type = 'button';
+      resumeBtn.dataset.rosterEnter = '1';
       resumeBtn.className = isSelected ? 'btn btn-primary btn-small' : 'btn btn-small';
       resumeBtn.textContent = otherOnline ? 'Switch' : (c.draft && !c.created ? 'Continue' : 'Resume');
+      resumeBtn.disabled = !hasValidArena2(S.data);
       resumeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         S.selectedCharId = c.id;
         S.switchOnJoin = otherOnline;
         renderRosterSelector();
-        if (!S.data || S.data.problem) {
-          setRosterNote(`Selected ${c.name}. Choose your ARENA2 game folder below to enter.`);
+        if (!hasValidArena2(S.data)) {
+          setRosterNote(`Selected ${c.name}. Upload your complete ARENA2 folder below before entering.`);
           ui.pick.focus();
           return;
         }
@@ -553,8 +571,10 @@ async function startCharacterSlot() {
       renderRosterSelector();
     }
     setRosterNote(`Created ${res.character?.name || clean} in Slot ${res.character?.slot}.`);
-    if (S.data && !S.data.problem) {
+    if (hasValidArena2(S.data)) {
       enter();
+    } else {
+      setRosterNote(`Created ${res.character?.name || clean} in Slot ${res.character?.slot}. Upload your ARENA2 folder below to play.`);
     }
   } catch (err) {
     setRosterNote(err.message || 'Could not create character.', { error: true });
@@ -807,6 +827,7 @@ function dropCachedData() {
   ui.drop.dataset.state = 'empty';
   ui.dataStatus.textContent = DATA_PROMPT;
   ui.pick.textContent = 'Choose ARENA2 folder…';
+  if (S.screen !== 'landing') leave();
   refreshLanding();
 }
 
@@ -955,7 +976,12 @@ ui.form.addEventListener('submit', (e) => {
   e.preventDefault();
   if (S.auth === 'checking') return;
   if (!S.account && S.auth !== 'off') { document.querySelector('#account-panel input, #account-panel button')?.focus(); return; }
-  if (!S.data || S.data.problem) { ui.pick.focus(); return; }
+  if (!hasValidArena2(S.data)) {
+    ui.formError.textContent = 'ARENA2 game files are required to play. Choose or drop your complete ARENA2 folder first.';
+    ui.formError.hidden = false;
+    ui.pick.focus();
+    return;
+  }
   if (S.account) {
     const sel = selectedActiveCharacter();
     S.name = sel?.name || S.account.username;
@@ -1091,6 +1117,13 @@ function waitForRpgCondition(op, pred, closedMessage) {
 }
 
 async function enter({ reconnecting = false } = {}) {
+  if (!hasValidArena2(S.data)) {
+    showScreen('landing');
+    ui.formError.textContent = 'ARENA2 game files are required to play. Choose or drop your complete ARENA2 folder first.';
+    ui.formError.hidden = false;
+    ui.pick.focus();
+    return;
+  }
   const op = ++S.op;
   S.doorArrival = false;
   S.firstFrame = api.firstFrame = null;
@@ -1758,6 +1791,12 @@ function updatePlace() {
 }
 
 function startGame(outcome, reconnecting) {
+  if (!hasValidArena2(S.data)) {
+    leave();
+    ui.formError.textContent = 'ARENA2 game files are required to play. Choose or drop your complete ARENA2 folder first.';
+    ui.formError.hidden = false;
+    return;
+  }
   ui.town.textContent = currentPlace() || 'Entering the world…';
   S.firstFrame = { pending: true, location: api.location, status: outcome, entities: (api.state?.entities ?? []).length };
   showScreen('game');
