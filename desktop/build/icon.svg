@@ -1,21 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- Daggerfall World desktop icon: the site's pink "D" tile (assets/icon.svg), drawn as
-       geometry so it renders identically without any font. Original artwork. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" shape-rendering="crispEdges">
+  <!-- Daggerfall World desktop icon: the site's battlemented keep mark (mark.svg) set on a
+       carved dark-granite plaque with stepped pixel shading and verdigris trim. Original artwork. -->
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ec4899"/>
-      <stop offset="1" stop-color="#be185d"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17202c"/>
+      <stop offset="1" stop-color="#0a0e14"/>
     </linearGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
-      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
-    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="44%">
+      <stop offset="0" stop-color="#6fb6ff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#6fb6ff" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#tile)"/>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#sheen)"/>
-  <rect x="76" y="76" width="872" height="872" rx="188" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="8"/>
-  <path fill="#9d174d" fill-opacity="0.55" fill-rule="evenodd" transform="translate(0 14)"
-        d="M330 258H522C690 258 792 366 792 512S690 766 522 766H330ZM442 358V666H516C618 666 676 602 676 512S618 358 516 358Z"/>
-  <path fill="#ffffff" fill-rule="evenodd"
-        d="M330 258H522C690 258 792 366 792 512S690 766 522 766H330ZM442 358V666H516C618 666 676 602 676 512S618 358 516 358Z"/>
+
+  <!-- Outer carved granite slab with crisp pixel bevel (no glossy pink SaaS bubble) -->
+  <rect x="32" y="32" width="960" height="960" fill="#06080c"/>
+  <rect x="48" y="48" width="928" height="928" fill="url(#bg)"/>
+  <rect x="48" y="48" width="928" height="928" fill="url(#glow)"/>
+
+  <!-- 1996 bevel frame: top/left highlight, bottom/right shadow, inner verdigris hairline -->
+  <rect x="48" y="48" width="928" height="24" fill="#3a495c"/>
+  <rect x="48" y="48" width="24" height="928" fill="#2d3948"/>
+  <rect x="48" y="952" width="928" height="24" fill="#05070a"/>
+  <rect x="952" y="48" width="24" height="928" fill="#080b10"/>
+  <rect x="88" y="88" width="848" height="848" fill="none" stroke="#366b6e" stroke-width="12"/>
+  <rect x="108" y="108" width="808" height="808" fill="none" stroke="#18222e" stroke-width="8"/>
+
+  <!-- Drop shadow behind keep (32px pixel grid mapped onto 1024px: 1 unit = 32px) -->
+  <g transform="translate(24 28)" fill="#030508" fill-opacity="0.72">
+    <path d="M288 896V384H224V160h96v96h64V160h96v96h64V160h96v96h64V160h96v224h-64v512H576V736a64 64 0 0 0-128 0v160z"/>
+  </g>
+
+  <!-- Keep silhouette with stepped 4-band classic steel/granite shading -->
+  <clipPath id="keep-clip">
+    <path d="M288 896V384H224V160h96v96h64V160h96v96h64V160h96v96h64V160h96v224h-64v512H576V736a64 64 0 0 0-128 0v160z"/>
+  </clipPath>
+  <g clip-path="url(#keep-clip)">
+    <rect x="224" y="160" width="576" height="160" fill="#edf2f8"/>
+    <rect x="224" y="320" width="576" height="176" fill="#c7d2e0"/>
+    <rect x="224" y="496" width="576" height="200" fill="#99a8bb"/>
+    <rect x="224" y="696" width="576" height="200" fill="#708094"/>
+    <!-- Subtle dark masonry bevel on right/bottom of battlements -->
+    <rect x="768" y="160" width="32" height="224" fill="#5e6d80" fill-opacity="0.55"/>
+    <rect x="704" y="384" width="32" height="512" fill="#465466" fill-opacity="0.5"/>
+    <rect x="224" y="368" width="576" height="16" fill="#566679" fill-opacity="0.65"/>
+  </g>
+
+  <!-- Arched gateway interior shadow -->
+  <path d="M448 896V736a64 64 0 0 1 128 0v160z" fill="#070a0f"/>
+
+  <!-- Glowing sapphire-blue keep window (matches mark.svg & DW pixel spark) -->
+  <rect x="464" y="400" width="96" height="160" fill="#1b3048"/>
+  <rect x="480" y="416" width="64" height="128" fill="#6fb6ff"/>
+  <rect x="496" y="432" width="32" height="64" fill="#c5e3ff"/>
 </svg>
