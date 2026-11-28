@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Daggerfall World desktop icon: the site's pink "D" tile (assets/icon.svg), drawn as
+       geometry so it renders identically without any font. Original artwork. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ec4899"/>
+      <stop offset="1" stop-color="#be185d"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#tile)"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#sheen)"/>
+  <rect x="76" y="76" width="872" height="872" rx="188" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="8"/>
+  <path fill="#9d174d" fill-opacity="0.55" fill-rule="evenodd" transform="translate(0 14)"
+        d="M330 258H522C690 258 792 366 792 512S690 766 522 766H330ZM442 358V666H516C618 666 676 602 676 512S618 358 516 358Z"/>
+  <path fill="#ffffff" fill-rule="evenodd"
+        d="M330 258H522C690 258 792 366 792 512S690 766 522 766H330ZM442 358V666H516C618 666 676 602 676 512S618 358 516 358Z"/>
+</svg>

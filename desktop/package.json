@@ -1,0 +1,129 @@
+{
+  "name": "daggerfallworld-desktop",
+  "productName": "Daggerfall World",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop client for Daggerfall World (Windows, macOS, Linux)",
+  "homepage": "https://daggerfall.world",
+  "author": "Daggerfall World <hello@daggerfall.world>",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "src/main.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "test": "node scripts/test.mjs",
+    "test:unit": "node scripts/test.mjs --unit",
+    "capture": "node scripts/capture.mjs",
+    "icons": "bash scripts/make-icons.sh",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "dist:linux": "electron-builder --linux",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.65.1"
+  },
+  "build": {
+    "appId": "world.daggerfall.desktop",
+    "productName": "Daggerfall World",
+    "copyright": "Daggerfall World contributors",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "package.json",
+      "src/**/*",
+      "renderer/**/*",
+      "build/icon.png"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "publish": null,
+    "artifactName": "DaggerfallWorld-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "DaggerfallWorld-${version}-windows-${arch}-setup.${ext}",
+      "shortcutName": "Daggerfall World"
+    },
+    "portable": {
+      "artifactName": "DaggerfallWorld-${version}-windows-${arch}-portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.role-playing-games",
+      "icon": "build/icon.png",
+      "darkModeSupport": true
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Game",
+      "icon": "build/icons",
+      "executableName": "daggerfallworld",
+      "synopsis": "Desktop client for Daggerfall World",
+      "maintainer": "Daggerfall World <hello@daggerfall.world>",
+      "syncDesktopName": true
+    }
+  },
+  "desktopName": "daggerfallworld-desktop.desktop"
+}

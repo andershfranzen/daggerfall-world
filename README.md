@@ -8,6 +8,8 @@ Open a game server in your browser and create an account or sign in. On localhos
 
 You need a desktop browser with WebGL and folder selection. Testing so far has used Chromium.
 
+There is also a desktop client for Windows, macOS and Linux in [`desktop/`](desktop/README.md). It remembers your `ARENA2` folder and reads it from disk, so the world loads on launch without choosing the folder each visit.
+
 Use **WASD** to walk, **Q**/**E** or the arrow keys to turn, and click the game view once to capture the mouse, then move it to look around (**Esc** releases it; on touch screens, drag to look). **F** readies your weapon, **Space** or a click attacks and **G** talks, uses or loots. **C**, **I**, **B**, **J**, **M** and **O** open the character, inventory, spellbook, journal, map and party screens, and **F10** opens settings, where most keys can be rebound. Press **Enter** or **T** to chat and **P** to see who is here. The in-game **Controls** button shows the current list. The player's guide on the website covers accounts, troubleshooting and privacy.
 
 ## What works today
