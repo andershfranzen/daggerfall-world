@@ -368,7 +368,7 @@ export function install(api) {
     }
 
     const actionLabel = step.action ? step.action.label : 'Journal (J)';
-    box.replaceChildren(
+    box.replaceChildren(...[
       el('div', { class: 'hj-head' },
         el('span', { class: 'hj-kicker', text: visibleActive.length > 1 ? `Journey · ${idx + 1}/${visibleActive.length}` : 'Journey' }),
         el('div', { class: 'hj-controls' },
@@ -392,7 +392,8 @@ export function install(api) {
         }, actionLabel),
         step.action && step.action.kind !== 'prompt'
           ? el('button', { type: 'button', class: 'hj-btn', onclick: () => show(tracked.uid) }, 'Journal (J)')
-          : null));
+          : null),
+    ].filter(Boolean));
   }
 
   // ---------------------------------------------------------------- subscriptions
