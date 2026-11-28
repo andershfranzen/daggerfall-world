@@ -136,6 +136,7 @@ test('Play loads the game from the selected server and the world data loads with
   assert.match(await page.textContent('#data-status'), /5 files from the ARENA2 folder saved in the desktop app/);
   assert.equal(await page.isHidden('#data-cache-field'), true, 'no browser copy is offered: the folder is read in place');
   assert.match(await page.evaluate(() => navigator.userAgent), /DaggerfallWorldDesktop\/\d/);
+  await page.evaluate(() => { document.cookie = 'dfw_e2e=kept; max-age=3600; path=/'; localStorage.setItem('dfw.e2e', 'kept'); });
 });
 
 test('the game page gets the read-only bridge, never the launcher API or Node', { skip }, async () => {
@@ -224,7 +225,6 @@ test('navigation guard: other origins never load in the window; https links go t
 
 test('WebGL2 is available and pointer lock is granted to the game view', { skip }, async () => {
   assert.equal(await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')), true);
-  await page.evaluate(() => { document.cookie = 'dfw_e2e=kept; max-age=3600; path=/'; localStorage.setItem('dfw.e2e', 'kept'); });
   // Pointer lock needs a real user gesture: click, then ask from the click handler.
   await page.evaluate(() => {
     window.__lock = 'pending';
@@ -332,7 +332,7 @@ test('after a restart the app goes straight into the game with everything rememb
 });
 
 test('forgetting the folder returns the app to asking for it', { skip }, async () => {
-  await page.evaluate(() => window.dfwDesktop.openLauncher());
+  await page.evaluate(() => { window.dfwDesktop.openLauncher(); });
   await page.waitForSelector('#arena2-forget:not([hidden])');
   await page.click('#arena2-forget');
   await page.waitForFunction(() => document.querySelector('#arena2-status').dataset.state !== 'ready');

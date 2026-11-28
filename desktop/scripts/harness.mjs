@@ -5,10 +5,10 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const DESKTOP_DIR = fileURLToPath(new URL('..', import.meta.url));
+export const DESKTOP_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const require = createRequire(join(DESKTOP_DIR, 'package.json'));
 
 export const fixtureBytes = (n, seed) => Buffer.from(Array.from({ length: n }, (_, i) => (i * 7 + seed) & 0xff));
@@ -23,7 +23,7 @@ export function loadToolchain() {
 }
 
 export function makeTempRoot(prefix = 'dfw-desktop-') {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) };
 }
 
@@ -80,8 +80,13 @@ export async function startFixtureServer(root, { full = false, arena2Dir = null 
 export async function launchApp({ userData, pick = '', env = {}, args = [] }) {
   const tools = loadToolchain();
   if (!tools) throw new Error('Run "npm install" in desktop/ first.');
-  // Software GL keeps WebGL2 available under Xvfb and on CI runners without a GPU.
-  const gl = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+  // Keep WebGL2 available on headless CI runners without a GPU.
+  // On Linux/Xvfb we force ANGLE + SwiftShader explicitly; on macOS/Windows forcing
+  // --use-angle=swiftshader breaks ANGLE initialization on virtualized runners, so allow
+  // Chromium's native backend with SwiftShader WebGL fallback enabled.
+  const gl = process.platform === 'linux'
+    ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+    : ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
   const linux = process.platform === 'linux' ? ['--ozone-platform=x11', '--no-sandbox'] : [];
   const app = await tools.electron.launch({
     executablePath: tools.electronPath,

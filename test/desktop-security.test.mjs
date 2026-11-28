@@ -10,7 +10,7 @@ import vm from 'node:vm';
 import { classifySender, isPermissionAllowed, isReadRequest, isFullscreenShortcut, shellShortcut, GAME_PERMISSIONS } from '../desktop/src/policy.js';
 
 const DESKTOP = fileURLToPath(new URL('../desktop/', import.meta.url));
-const read = (rel) => readFileSync(join(DESKTOP, rel), 'utf8');
+const read = (rel) => readFileSync(join(DESKTOP, rel), 'utf8').replace(/\r\n/g, '\n');
 const MAIN = read('src/main.js');
 const PRELOAD = read('src/preload.cjs');
 
@@ -269,7 +269,7 @@ test('packaging: no game data anywhere in the desktop sources', () => {
 });
 
 test('CI: one workflow builds and tests all three platforms and only publishes from push/dispatch', () => {
-  const yml = readFileSync(join(DESKTOP, '..', '.github', 'workflows', 'desktop.yml'), 'utf8');
+  const yml = readFileSync(join(DESKTOP, '..', '.github', 'workflows', 'desktop.yml'), 'utf8').replace(/\r\n/g, '\n');
   for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest']) assert.match(yml, new RegExp(os));
   assert.match(yml, /npm test/);
   assert.match(yml, /upload-artifact/);

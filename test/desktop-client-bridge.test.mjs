@@ -19,7 +19,7 @@ const ARCH = bytes(5000, 1);
 let tmp, arena2;
 
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'dfw-desktop-bridge-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'dfw-desktop-bridge-')));
   arena2 = join(tmp, 'Daggerfall', 'ARENA2');
   mkdirSync(arena2, { recursive: true });
   writeFileSync(join(arena2, 'ARCH3D.BSA'), ARCH);
@@ -171,7 +171,7 @@ test('choosing a folder: accepted, cancelled, and rejected', async () => {
 });
 
 test('client hook: desktop data is tried first and the browser paths are untouched', () => {
-  const main = readFileSync(fileURLToPath(new URL('../client/main.js', import.meta.url)), 'utf8');
+  const main = readFileSync(fileURLToPath(new URL('../client/main.js', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
   assert.match(main, /import \{ desktopBridge, discoverDesktopArena2, chooseDesktopArena2 \} from '\.\/lib\/desktop-bridge\.js';/);
   assert.match(main, /discoverDesktopData\(\)\.then\(discoverInstalledData\)\.then\(restoreSavedData\);/);
   assert.match(main, /async function discoverDesktopData\(\) \{\n  if \(!desktop\) return;/, 'a browser returns before touching any state');

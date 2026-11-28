@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createConfigStore, sanitizeConfig, DEFAULT_CONFIG, CONFIG_FILE } from '../desktop/src/config.js';
 
 function withDir(fn) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'dfw-desktop-config-')));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'dfw-desktop-config-')));
   try {
     return fn(dir);
   } finally {

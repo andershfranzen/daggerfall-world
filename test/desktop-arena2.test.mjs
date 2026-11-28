@@ -22,7 +22,7 @@ function writeArena2(dir, { skip = [] } = {}) {
 }
 
 before(() => {
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'dfw-desktop-arena2-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'dfw-desktop-arena2-')));
   install = join(tmp, 'install');
   arena2 = join(install, 'arena2'); // lower case, as on a DOSBox or Linux copy
   writeArena2(arena2);
