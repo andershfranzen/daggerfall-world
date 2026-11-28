@@ -34,6 +34,8 @@ function inventoryOf(p) {
   return p.rpg.inventory;
 }
 
+const STORY_QUEST_RE = /^(?:_TUTOR__|_BRISIEN|S0000\d{3})$/i;
+
 function hasQuestItemInInventory(p, questUid, itemKey, rec) {
   const inv = inventoryOf(p);
   return inv.some((it) => {
@@ -42,6 +44,8 @@ function hasQuestItemInInventory(p, questUid, itemKey, rec) {
     if (rec.inventoryItemId && it.id === rec.inventoryItemId) return true;
     if (it.questUid === questUid && (it.questKey === itemKey || it.key === itemKey)) return true;
     if (rec.template && it.template === rec.template && it.questUid === questUid) return true;
+    // Older saves from before `invId` was recorded keep the real item by template without `questUid`.
+    if (!rec.invId && !rec.inventoryItemId && rec.template && it.template === rec.template && (it.quantity ?? 1) > 0) return true;
     return false;
   });
 }
@@ -59,13 +63,14 @@ export function install(ctx) {
       const uid = String(inst.uid ?? inst.name ?? 'unknown');
       const questName = String(inst.title ?? inst.name ?? uid);
       const payoutOwnerId = inst.payoutOwnerId ?? p.id;
-      const alreadyPaid = Boolean(inst.paid || inst.rewardPaid || inst.completed);
+      const alreadyPaid = Boolean(inst.paid || inst.rewardPaid || inst.completed || (inst.status && inst.status !== 'active'));
+      const isStoryQuest = Boolean(inst.story || STORY_QUEST_RE.test(String(inst.name ?? '')));
 
       // 1. Check quest items
       for (const [itemKey, rec] of Object.entries(inst.items ?? {})) {
-        if (!rec || typeof rec !== 'object' || rec.gold) continue;
+        if (!rec || typeof rec !== 'object' || rec.gold || rec.className === 'gold') continue;
 
-        if (alreadyPaid || rec.handedOver) {
+        if (alreadyPaid || rec.handedOver || rec.permanent) {
           findings.push({
             scope: 'personal',
             questUid: uid,
@@ -110,8 +115,11 @@ export function install(ctx) {
           continue;
         }
 
+        // Journal-held items (e.g. starter letters) are already in the player's keeping, not awaiting site placement.
+        if (rec.held) continue;
+
         // Outstanding item (not yet collected): verify its placement/marker exists.
-        if (rec.placedAt && (!rec.markerId || rec.markerMissing)) {
+        if (rec.placedAt && (!(rec.markerId || rec.markerAt?.id) || rec.markerMissing)) {
           findings.push({
             scope: 'personal',
             questUid: uid,
@@ -127,10 +135,12 @@ export function install(ctx) {
         }
       }
 
+      if (alreadyPaid) continue;
+
       // 2. Check placed targets (foes / NPCs)
       for (const [targetKey, rec] of Object.entries(inst.foes ?? {})) {
         if (!rec || typeof rec !== 'object' || rec.killed || rec.dead || rec.removed) continue;
-        if (rec.placedAt && (!rec.markerId || rec.targetMissing)) {
+        if (rec.placedAt && (!(rec.markerId || rec.spawnAt?.id) || rec.targetMissing)) {
           findings.push({
             scope: 'personal',
             questUid: uid,
@@ -148,7 +158,7 @@ export function install(ctx) {
 
       for (const [placeKey, place] of Object.entries(inst.places ?? {})) {
         if (!place || typeof place !== 'object') continue;
-        if (place.scope === 'permanent' || inst.story) continue;
+        if (place.scope === 'permanent' || isStoryQuest) continue;
         const site = place.interior ?? place.location;
         if (typeof site === 'string' && site.startsWith('dungeon:') && !place.layoutId) {
           findings.push({
@@ -267,7 +277,7 @@ export function install(ctx) {
 
       if (f.resourceType === 'collected-item') {
         const rec = inst.items?.[f.resourceKey];
-        if (!rec || !rec.given || rec.handedOver || inst.paid) continue;
+        if (!rec || !rec.given || rec.handedOver || rec.permanent || inst.paid || inst.rewardPaid || inst.completed) continue;
         if (hasQuestItemInInventory(p, f.questUid, f.resourceKey, rec)) continue;
         if (!Array.isArray(p.rpg.inventory)) p.rpg.inventory = [];
         let restoredId = rec.invId || rec.inventoryItemId || `qrep_${f.questUid}_${f.resourceKey}_${randomBytes(3).toString('hex')}`;
@@ -284,6 +294,7 @@ export function install(ctx) {
           restoredId = granted.id;
           restoredName = granted.name ?? restoredName;
           rec.invId = restoredId;
+          rec.inventoryItemId = restoredId;
         } else {
           const restoredItem = {
             id: restoredId,
@@ -311,7 +322,7 @@ export function install(ctx) {
         repaired.push(entry);
       } else if (f.resourceType === 'outstanding-item-marker') {
         const rec = inst.items?.[f.resourceKey];
-        if (!rec || rec.given || rec.handedOver) continue;
+        if (!rec || rec.given || rec.held || rec.handedOver || rec.permanent) continue;
         const layout = rec.placedAt?.startsWith('dungeon:')
           ? services.smallerDungeons?.selectLayout?.(rec.placedAt, { player: p })
           : null;
