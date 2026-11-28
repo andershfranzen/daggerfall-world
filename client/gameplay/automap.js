@@ -285,9 +285,12 @@ export function install(api) {
         ? `Q/E orbit · R/F tilt · WASD pan · + / − zoom · C centre · 0 fit${ctl.floorSelector() ? ' · PgUp/PgDn floor' : ''}${map?.sliced ? ' · Shift+PgUp/PgDn slice · X cutaway' : ''} · V 2D plan · K note · N or Esc close`
         : `Arrows/WASD pan · + / − zoom · C recentre · 0 whole place${ctl.floorSelector() ? ' · PgUp/PgDn floor' : ''} · Q/E turn · H heading up · V 3D view${map?.sliced ? ' · X cutaway' : ''} · K note · N or Esc close`);
     const scene3 = is3d ? ctl.scene3d() : null;
+    const hasQuestWaypoint = external.get('quest-waypoint')?.location === ctl.location
+      && (external.get('quest-waypoint')?.markers?.length ?? 0) > 0;
     const legend = el('ul', { class: 'amap-legend', 'aria-label': 'Legend' },
       el('li', {}, el('span', { class: 'amap-sw amap-sw-you', 'aria-hidden': 'true' }), 'You'),
       el('li', {}, el('span', { class: 'amap-sw amap-sw-peer', 'aria-hidden': 'true' }), 'Other players'),
+      hasQuestWaypoint ? el('li', {}, el('span', { class: 'amap-sw amap-sw-waypoint', 'aria-hidden': 'true' }), 'Quest waypoint') : null,
       map?.markers.length || ui.townDoors?.doors?.length ? el('li', {}, el('span', { class: 'amap-sw amap-sw-door', 'aria-hidden': 'true' }), is3d && map?.sliced ? 'Exits' : 'Doors and exits') : null,
       is3d && ctl.mesh?.actionDoors?.length ? el('li', {}, el('span', { class: 'amap-sw amap-sw-portal', 'aria-hidden': 'true' }), 'Doors') : null,
       is3d && map?.sliced ? el('li', {}, el('span', { class: 'amap-sw amap-sw-ramp', 'aria-hidden': 'true' }), 'Stairs and ramps') : null,
@@ -798,7 +801,18 @@ export function install(api) {
     ctx.strokeStyle = '#06090d';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    if (kind === 'note') {
+    if (kind === 'waypoint' || kind === 'quest') {
+      ctx.fillStyle = '#f3ca5a';
+      ctx.strokeStyle = '#161004';
+      ctx.lineWidth = 2;
+      ctx.moveTo(x, y - 7); ctx.lineTo(x + 7, y); ctx.lineTo(x, y + 7); ctx.lineTo(x - 7, y); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.fillStyle = '#fff3c4';
+      ctx.moveTo(x, y - 3); ctx.lineTo(x + 3, y); ctx.lineTo(x, y + 3); ctx.lineTo(x - 3, y); ctx.closePath();
+      ctx.fill();
+      return;
+    } else if (kind === 'note') {
       ctx.fillStyle = '#f2f6fa';
       ctx.moveTo(x, y); ctx.lineTo(x - 5, y - 9); ctx.lineTo(x + 5, y - 9); ctx.closePath();
     } else if (kind === 'enemy') {
@@ -845,13 +859,14 @@ export function install(api) {
     }
     for (const [source, set] of external) {
       if (set.location !== ctl.location) continue;
+      const isQuestWaypoint = source === 'quest-waypoint';
       for (const m of set.markers) {
-        if (!Number.isFinite(m?.x) || !Number.isFinite(m?.z) || !inSlab(map, slice, m.y)) continue;
-        if (source !== 'magic' && !ctl.seen(m.x, m.z, m.y)) continue;
+        if (!Number.isFinite(m?.x) || !Number.isFinite(m?.z) || (!isQuestWaypoint && !inSlab(map, slice, m.y))) continue;
+        if (source !== 'magic' && !isQuestWaypoint && !ctl.seen(m.x, m.z, m.y)) continue;
         const [x, y] = worldToScreen(v, m.x, m.z);
         if (!onScreen(v, x, y)) continue;
         glyph(ctx, x, y, m.kind);
-        if (m.label && v.scale >= 6) label(ctx, String(m.label).slice(0, 40), x, y);
+        if (m.label && (isQuestWaypoint || v.scale >= 6)) label(ctx, String(m.label).slice(0, 40), x + (isQuestWaypoint ? 3 : 0), y);
       }
     }
     for (const m of map.markers) {
@@ -1082,7 +1097,8 @@ export function install(api) {
     enemy: { colour: '#e06c6c', shape: 'circle' },
     treasure: { colour: '#e8d27a', shape: 'square' },
     item: { colour: '#e8d27a', shape: 'square' },
-    quest: { colour: '#c9a7ff', shape: 'triangle' },
+    quest: { colour: '#f3ca5a', shape: 'diamond', size: 8, stem: 26 },
+    waypoint: { colour: '#f3ca5a', shape: 'diamond', size: 8, stem: 26 },
   };
 
   function drawMarkers3D(ctx, map, v3, slice) {
@@ -1101,11 +1117,15 @@ export function install(api) {
     }
     for (const [source, set] of external) {
       if (set.location !== ctl.location) continue;
+      const isQuestWaypoint = source === 'quest-waypoint';
       for (const m of set.markers) {
-        if (!Number.isFinite(m?.x) || !Number.isFinite(m?.z) || !inSlab(map, slice, m.y)) continue;
-        if (source !== 'magic' && !ctl.seen(m.x, m.z, m.y)) continue;
+        if (!Number.isFinite(m?.x) || !Number.isFinite(m?.z) || (!isQuestWaypoint && !inSlab(map, slice, m.y))) continue;
+        if (source !== 'magic' && !isQuestWaypoint && !ctl.seen(m.x, m.z, m.y)) continue;
         const style = PIN_STYLE[m.kind] ?? PIN_STYLE.quest;
-        pin(ctx, v3, m.x, Number.isFinite(m.y) ? m.y : pY, m.z, { ...style, text: m.label && ctl.view.scale >= 4 ? String(m.label).slice(0, 40) : null });
+        pin(ctx, v3, m.x, Number.isFinite(m.y) ? m.y : pY, m.z, {
+          ...style,
+          text: m.label && (isQuestWaypoint || ctl.view.scale >= 4) ? String(m.label).slice(0, 40) : null,
+        });
       }
     }
     for (const m of map.markers) {
@@ -1321,6 +1341,16 @@ export function install(api) {
     for (const { piece, mode } of shown) if (piece.kind === 'wall' && mode === 'current') ctx.stroke(pathOf(piece));
     if (ctl.fog) ctx.restore();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const wpSet = external.get('quest-waypoint');
+    if (wpSet && wpSet.location === ctl.location) {
+      for (const m of wpSet.markers) {
+        if (!Number.isFinite(m?.x) || !Number.isFinite(m?.z)) continue;
+        const [wx, wy] = worldToScreen(v, m.x, m.z);
+        const mx = Math.max(8, Math.min(w - 8, wx));
+        const my = Math.max(8, Math.min(h - 8, wy));
+        glyph(ctx, mx, my, 'waypoint');
+      }
+    }
     if (ctl.player) {
       const [px, py] = worldToScreen(v, ctl.player.x, ctl.player.z);
       const [dx, dy] = headingVector(ctl.player.yaw, v.rotation);

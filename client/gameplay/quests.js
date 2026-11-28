@@ -11,10 +11,10 @@ import { dateFromMinutes, formatDate } from './atmosphere/calendar.js';
 import { locationName } from './api.js';
 import {
   isHiddenBackgroundQuest, questDeadline, personalClockMinutes,
-  describeQuestStep, selectTrackedQuest,
+  describeQuestStep, selectTrackedQuest, extractQuestWaypoint,
 } from './quests/journey.js';
 
-export { isHiddenBackgroundQuest, questDeadline, describeQuestStep, selectTrackedQuest };
+export { isHiddenBackgroundQuest, questDeadline, describeQuestStep, selectTrackedQuest, extractQuestWaypoint };
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -77,6 +77,9 @@ export function install(api) {
     selectedUid: null, trackedUid: null,
     collapsed: readCollapsed(),
     overlay: null, lastOverlayRender: 0,
+    doors: [], doorsLocation: null,
+    lastWaypoint: null, lastWaypointKey: null, lastAutomapKey: null,
+    lastWaypointCheck: 0,
   };
   let container = null;
 
@@ -112,10 +115,70 @@ export function install(api) {
     renderOverlay();
   };
 
+  const playerPos = () => {
+    const c = api.camera;
+    return c && Number.isFinite(c.x) && Number.isFinite(c.z) ? { x: c.x, y: c.y ?? 0, z: c.z } : null;
+  };
+  const doorsHere = () => (ui.doorsLocation === currentLocation() ? ui.doors : []);
+  const mapMarkersHere = () => (Array.isArray(api.town?.doors) ? api.town.doors : []);
+
+  function syncWaypoint(trackedArg = undefined) {
+    const js = current();
+    const loc = currentLocation();
+    const pos = playerPos();
+    let tracked = trackedArg;
+    if (tracked === undefined) {
+      if (api.screen !== 'game' || isBlocked() || js.kind !== 'ready') {
+        tracked = null;
+      } else {
+        const visibleActive = js.quests.active.filter((inst) => !isHiddenBackgroundQuest(inst));
+        tracked = selectTrackedQuest(visibleActive, ui.trackedUid, nowPersonal());
+      }
+    }
+    const wp = tracked ? extractQuestWaypoint(tracked, {
+      playerPos: pos,
+      location: loc,
+      entities: api.state?.entities ?? [],
+      doors: doorsHere(),
+      mapMarkers: mapMarkersHere(),
+    }) : null;
+
+    const wpKey = wp
+      ? JSON.stringify([
+        wp.questUid, wp.kind, wp.label, wp.location, wp.sameScene,
+        wp.x !== null ? Math.round(wp.x * 4) : null,
+        wp.z !== null ? Math.round(wp.z * 4) : null,
+        wp.destinationHint,
+      ])
+      : 'null';
+
+    ui.lastWaypoint = wp;
+    if (wpKey !== ui.lastWaypointKey) {
+      ui.lastWaypointKey = wpKey;
+      const win = globalThis.window;
+      if (win?.dispatchEvent && typeof CustomEvent === 'function') {
+        win.dispatchEvent(new CustomEvent('dfw:waypoint', {
+          detail: { waypoint: wp, playerPos: pos, location: loc },
+        }));
+      }
+    }
+
+    const amapMarkers = (wp && wp.sameScene && Number.isFinite(wp.x) && Number.isFinite(wp.z))
+      ? [{ kind: 'waypoint', id: wp.id, x: wp.x, y: wp.y ?? 0, z: wp.z, label: wp.label }]
+      : [];
+    const amapKey = JSON.stringify([loc, amapMarkers]);
+    if (amapKey !== ui.lastAutomapKey) {
+      ui.lastAutomapKey = amapKey;
+      api.emit('automap:markers', { source: 'quest-waypoint', location: loc, markers: amapMarkers });
+    }
+    return wp;
+  }
+
   const rerender = () => {
     if (container?.isConnected) render(container);
     syncBadge();
     renderOverlay();
+    syncWaypoint();
   };
   const push = (title, text, tone = 'say', uid = null) => {
     if (!text) return;
@@ -136,8 +199,12 @@ export function install(api) {
     ui.greetedPrompt = false;
     ui.selectedUid = null;
     ui.trackedUid = null;
+    ui.lastWaypoint = null;
+    ui.lastWaypointKey = null;
+    ui.lastAutomapKey = null;
     syncBadge();
     renderOverlay();
+    syncWaypoint(null);
   };
   const show = (selectUid = null) => {
     if (selectUid) ui.selectedUid = selectUid;
@@ -277,6 +344,7 @@ export function install(api) {
     }
 
     const step = stepFor(tracked);
+    const waypoint = syncWaypoint(tracked);
     const idx = visibleActive.findIndex((q) => q.uid === tracked.uid);
     const cycle = (delta) => {
       if (visibleActive.length < 2) return;
@@ -313,7 +381,8 @@ export function install(api) {
       el('p', { class: 'hj-step', text: step.summary }),
       step.destination ? el('p', { class: `hj-dest${step.destination.here ? ' is-here' : ''}` },
         el('span', { class: 'hj-dest-tag', text: step.destination.here ? 'Here' : 'Where' }),
-        el('span', { text: step.destination.label })) : null,
+        el('span', { text: step.destination.label }),
+        waypoint?.distanceLabel ? el('span', { class: 'hj-waypoint-badge', text: waypoint.distanceLabel }) : null) : null,
       el('div', { class: 'hj-foot' },
         el('button', {
           type: 'button',
@@ -357,12 +426,23 @@ export function install(api) {
   });
   api.on('account', () => { resetSession(); ui.owner = null; rerender(); });
   api.on('connection', rerender);
-  api.on('location', renderOverlay);
+  api.on('location', () => { renderOverlay(); syncWaypoint(); });
+  api.on('scene', () => { syncWaypoint(); });
+  api.on('interiors:doors', ({ location, doors } = {}) => {
+    ui.doorsLocation = location ?? currentLocation();
+    ui.doors = Array.isArray(doors) ? doors : [];
+    syncWaypoint();
+    if (api.screen === 'game' && !api.modalOpen) renderOverlay();
+  });
   api.on('panel', () => { syncBadge(); renderOverlay(); });
-  api.on('screen', () => { flushPending(); syncBadge(); renderOverlay(); });
-  api.on('cinematicEnd', () => { flushPending(); syncBadge(); renderOverlay(); });
+  api.on('screen', () => { flushPending(); syncBadge(); renderOverlay(); syncWaypoint(); });
+  api.on('cinematicEnd', () => { flushPending(); syncBadge(); renderOverlay(); syncWaypoint(); });
   api.on('frame', () => {
     const now = Date.now();
+    if (now - ui.lastWaypointCheck > 300) {
+      ui.lastWaypointCheck = now;
+      if (api.screen === 'game') syncWaypoint();
+    }
     if (now - ui.lastOverlayRender > 1000) {
       ui.lastOverlayRender = now;
       if (api.screen === 'game' && !api.modalOpen) renderOverlay();
@@ -703,6 +783,7 @@ export function install(api) {
     setTracked,
     setCollapsed,
     isCollapsed: () => ui.collapsed,
+    getWaypoint: () => ui.lastWaypoint,
   };
 }
 

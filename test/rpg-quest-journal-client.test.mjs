@@ -362,3 +362,62 @@ test('two-column journal switches selected quest and updates the live HUD Journe
     delete document.getElementById;
   }
 });
+
+test('tracked quest changes dispatch dfw:waypoint on window and emit same-scene automap:markers', () => {
+  const prevWin = globalThis.window;
+  const dispatched = [];
+  globalThis.window = {
+    dispatchEvent(ev) { dispatched.push(ev); return true; },
+  };
+  try {
+    const h = harness();
+    const automapEvents = [];
+    h.api.on('automap:markers', (payload) => automapEvents.push(payload));
+    h.api.camera = { x: 0, y: 0, z: 0, yaw: 0 };
+
+    const townLoc = 'town:Daggerfall/Gothway Garden';
+    const qDoor = inst({
+      uid: 'q-door',
+      title: 'Meet at the Tavern',
+      places: { 'l.01': { location: townLoc, interior: 'interior:Daggerfall/Gothway Garden/3,2/7', buildingName: 'The Mole and Mug' } },
+      people: { 'p.00': { name: 'Informant', location: townLoc, place: 'l.01' } },
+    });
+    const qRemote = inst({
+      uid: 'q-remote',
+      title: 'Message to Wayrest',
+      places: { 'l.00': { location: 'town:Wayrest/Wayrest' } },
+      people: { 'p.00': { name: 'Courier', location: 'town:Wayrest/Wayrest', place: 'l.00' } },
+      clocks: {},
+    });
+
+    h.api.emit('interiors:doors', {
+      location: townLoc,
+      doors: [{ portalId: '3,2/7', label: 'The Mole and Mug', x: 30, z: -40, kind: 'building' }],
+    });
+    h.api._receiveRpg(rpg({ v: 1, active: [qDoor, qRemote], done: [] }));
+
+    const lastWpEvent = dispatched.filter((e) => e.type === 'dfw:waypoint').at(-1);
+    assert.ok(lastWpEvent, 'dispatches dfw:waypoint CustomEvent');
+    assert.equal(lastWpEvent.detail.waypoint.sameScene, true);
+    assert.equal(lastWpEvent.detail.waypoint.x, 30);
+    assert.equal(lastWpEvent.detail.waypoint.z, -40);
+    assert.equal(lastWpEvent.detail.waypoint.distanceLabel, '50m');
+
+    const lastAmap = automapEvents.filter((e) => e.source === 'quest-waypoint').at(-1);
+    assert.ok(lastAmap, 'emits automap:markers for same-scene quest waypoint');
+    assert.equal(lastAmap.markers.length, 1);
+    assert.equal(lastAmap.markers[0].kind, 'waypoint');
+    assert.equal(lastAmap.markers[0].x, 30);
+
+    // Switching tracked quest to cross-town quest updates compass to destination hint & clears automap marker
+    h.api.journey.setTracked('q-remote');
+    const remoteWpEvent = dispatched.filter((e) => e.type === 'dfw:waypoint').at(-1);
+    assert.equal(remoteWpEvent.detail.waypoint.sameScene, false);
+    assert.equal(remoteWpEvent.detail.waypoint.destinationHint, 'Wayrest');
+    const clearedAmap = automapEvents.filter((e) => e.source === 'quest-waypoint').at(-1);
+    assert.equal(clearedAmap.markers.length, 0, 'cross-town quest clears same-scene automap marker');
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});
