@@ -4,6 +4,9 @@
 // helpers are 100% DOM-free so they run cleanly under `node --test`.
 
 import { selectArena2 } from './files.js';
+import { createPixelIcon, TOUCH_ICON_GRIDS, renderPixelIconMarkup } from './touch-icons.js';
+
+export { TOUCH_ICON_GRIDS, renderPixelIconMarkup };
 
 const ZIP_EOCD_SIG = 0x06054b50;
 const ZIP_CD_SIG = 0x02014b50;
@@ -680,11 +683,22 @@ export function install(api) {
     const hud = document.getElementById('hud');
     if (!hud) return null;
 
-    // -- Floating Left Virtual Thumbstick
-    knob = el('div', { class: 'touch-stick-knob', 'aria-hidden': 'true' });
+    // -- Floating Left Virtual Thumbstick (1996 chiseled granite D-pad recess)
+    knob = el('div', { class: 'touch-stick-knob', 'aria-hidden': 'true' },
+      el('span', { class: 'touch-stick-gem', 'aria-hidden': 'true' }),
+    );
     const sprintRing = el('div', { class: 'touch-stick-sprint-ring', 'aria-hidden': 'true' });
-    const sprintTag = el('span', { class: 'touch-stick-sprint-tag', 'aria-hidden': 'true', text: 'Sprint' });
-    stickBase = el('div', { class: 'touch-stick-base', 'aria-hidden': 'true' }, sprintRing, sprintTag, knob);
+    const sprintTag = el('span', { class: 'touch-stick-sprint-tag', 'aria-hidden': 'true' },
+      createPixelIcon('sprint', { size: 12, className: 'touch-px-icon touch-sprint-icon' }),
+      el('span', { text: 'RUN' }),
+    );
+    const dirs = el('div', { class: 'touch-stick-dirs', 'aria-hidden': 'true' },
+      el('span', { class: 'touch-dir touch-dir-n' }),
+      el('span', { class: 'touch-dir touch-dir-e' }),
+      el('span', { class: 'touch-dir touch-dir-s' }),
+      el('span', { class: 'touch-dir touch-dir-w' }),
+    );
+    stickBase = el('div', { class: 'touch-stick-base', 'aria-hidden': 'true' }, sprintRing, dirs, sprintTag, knob);
     stickZone = el('div', {
       id: 'touch-stick',
       class: 'touch-stick-zone',
@@ -821,15 +835,16 @@ export function install(api) {
     lookZone.addEventListener('lostpointercapture', endLook);
 
     // -- Right-Side Ergonomic Action Cluster (Attack, Use/Interact G, Jump, Cast Spell, Crouch/Sneak)
-    function makeActionBtn({ id, label, glyph, keyHint, onTap, onHoldStart, onHoldEnd, ariaLabel }) {
+    function makeActionBtn({ id, label, iconName, iconSize = 20, keyHint, onTap, onHoldStart, onHoldEnd, ariaLabel }) {
       const labelEl = el('span', { class: 'touch-btn-label', text: label });
+      const iconEl = iconName ? createPixelIcon(iconName, { size: iconSize, className: 'touch-px-icon touch-btn-icon' }) : null;
       const btn = el('button', {
         type: 'button',
         id: `touch-${id}`,
         class: 'touch-btn',
         'aria-label': ariaLabel || label,
       },
-        glyph ? el('span', { class: 'touch-btn-glyph', 'aria-hidden': 'true', text: glyph }) : null,
+        iconEl ? el('span', { class: 'touch-btn-glyph', 'aria-hidden': 'true' }, iconEl) : null,
         labelEl,
         keyHint ? el('span', { class: 'touch-btn-key', 'aria-hidden': 'true', text: keyHint }) : null,
       );
@@ -869,14 +884,16 @@ export function install(api) {
     const attack = makeActionBtn({
       id: 'attack',
       label: 'Attack',
-      glyph: '⚔',
+      iconName: 'attack',
+      iconSize: 26,
       ariaLabel: 'Attack',
       onTap: triggerAttack,
     });
     const use = makeActionBtn({
       id: 'use',
       label: 'Use',
-      glyph: '✦',
+      iconName: 'use',
+      iconSize: 20,
       keyHint: 'G',
       ariaLabel: 'Use or interact (G)',
       onTap: triggerInteract,
@@ -886,7 +903,8 @@ export function install(api) {
     const jump = makeActionBtn({
       id: 'jump',
       label: 'Jump',
-      glyph: '▲',
+      iconName: 'jump',
+      iconSize: 18,
       ariaLabel: 'Jump or swim up',
       onHoldStart: () => {
         const code = getBindings().jump || 'KeyZ';
@@ -900,14 +918,16 @@ export function install(api) {
     const cast = makeActionBtn({
       id: 'cast',
       label: 'Cast',
-      glyph: '✧',
+      iconName: 'cast',
+      iconSize: 18,
       ariaLabel: 'Cast readied spell',
       onTap: triggerCast,
     });
     const crouch = makeActionBtn({
       id: 'crouch',
       label: 'Sneak',
-      glyph: '▼',
+      iconName: 'crouch',
+      iconSize: 18,
       ariaLabel: 'Crouch or sneak',
       onHoldStart: () => {
         const code = getBindings().crouch || 'KeyX';
@@ -930,7 +950,7 @@ export function install(api) {
     }, attack.btn, use.btn, jump.btn, cast.btn, crouch.btn);
 
     // -- Compact Top/Corner Quick-Drawer Pills (Journal, Map, Inventory, Rest, Touch Settings)
-    const makePill = (id, label, icon, onClick) => el('button', {
+    const makePill = (id, label, iconName, onClick) => el('button', {
       type: 'button',
       id: `touch-pill-${id}`,
       class: `touch-pill${id === 'settings' ? ' touch-pill-settings' : ''}`,
@@ -940,11 +960,11 @@ export function install(api) {
         onClick();
       },
     },
-      icon ? el('span', { class: 'touch-pill-icon', 'aria-hidden': 'true', text: icon }) : null,
+      iconName ? el('span', { class: 'touch-pill-icon', 'aria-hidden': 'true' }, createPixelIcon(iconName, { size: 14, className: 'touch-px-icon' })) : null,
       el('span', { text: label }),
     );
 
-    settingsToggleBtn = makePill('settings', 'Touch', '⚙', () => toggleSettings());
+    settingsToggleBtn = makePill('settings', 'Touch', 'settings', () => toggleSettings());
     settingsToggleBtn.setAttribute('aria-expanded', 'false');
     settingsToggleBtn.setAttribute('aria-controls', 'touch-settings-popover');
 
@@ -953,10 +973,10 @@ export function install(api) {
       class: 'touch-drawer',
       'aria-label': 'Quick menus',
     },
-      makePill('journal', 'Journal', '◈', () => api.togglePanel?.('journal')),
-      makePill('map', 'Map', '❖', () => api.togglePanel?.('map')),
-      makePill('inventory', 'Pack', '▤', () => api.togglePanel?.('inventory')),
-      makePill('rest', 'Rest', '☽', () => api.togglePanel?.('rest')),
+      makePill('journal', 'Journal', 'journal', () => api.togglePanel?.('journal')),
+      makePill('map', 'Map', 'map', () => api.togglePanel?.('map')),
+      makePill('inventory', 'Pack', 'inventory', () => api.togglePanel?.('inventory')),
+      makePill('rest', 'Rest', 'rest', () => api.togglePanel?.('rest')),
       settingsToggleBtn,
     );
 

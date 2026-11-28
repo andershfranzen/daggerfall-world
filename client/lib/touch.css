@@ -1,7 +1,12 @@
-/* Daggerfall World — Ergonomic Phone & Tablet Touch Controls
+/* Daggerfall World — 1996 DOS Chiseled-Stone & Verdigris Mobile Touch Controls
  * Loaded dynamically by client/lib/touch.js.
- * Forged steel & warm amber Daggerfall aesthetic, semi-translucent over the 3D world,
- * safe-area aware, zero overlap across phone landscape, phone portrait, and tablet.
+ *
+ * Authentic 1996 Daggerfall granite aesthetic matching client/hud/interface.css:
+ *   - Hard 0px pixel corners & 2px chiseled DOS 3D bevels (zero rounded circles or SaaS blur)
+ *   - Forged grey granite plates with 4 corner iron rivets & optional --classic-stone tiling
+ *   - Oxidized verdigris marble active/accent highlights & forged crimson-iron Attack keycap
+ *   - Crisp 16x16 pixel-art SVG icons (touch-icons.js) + Silkscreen / Pixelify bitmap caps
+ *   - Safe-area aware, zero overlap across phone landscape, phone portrait, and tablet.
  */
 
 /* ---------------------------------------------------------------- HUD coordination while touch is active */
@@ -28,9 +33,9 @@ body[data-touch-active="true"][data-touch-layout="tablet"] .hud-conv {
   top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 4.9rem);
 }
 
-/* Keep the Journey objective card and toast notices cleanly below the touch quick-drawer pills. */
+/* Keep the Journey objective card and toast notices cleanly below the touch quick-drawer bar. */
 body[data-touch-active="true"][data-touch-layout="phone-landscape"] .hud-journey {
-  top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 4.45rem);
+  top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 4.55rem);
   right: max(0.65rem, env(safe-area-inset-right, 0px));
   max-width: min(15.5rem, 36vw);
   padding: 0.42rem 0.55rem;
@@ -38,7 +43,7 @@ body[data-touch-active="true"][data-touch-layout="phone-landscape"] .hud-journey
 }
 
 body[data-touch-active="true"][data-touch-layout="phone-portrait"] .hud-journey {
-  top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 7.1rem);
+  top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 7.2rem);
   left: max(0.65rem, env(safe-area-inset-left, 0px));
   right: max(0.65rem, env(safe-area-inset-right, 0px));
   width: auto;
@@ -47,19 +52,33 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] .hud-journey 
   font-size: 0.82rem;
 }
 
+/* Keep the Privateer's Hold Opening Guide below the quick-drawer bar on mobile portrait. */
+body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-tutorial {
+  top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 7.2rem);
+  left: max(0.65rem, env(safe-area-inset-left, 0px));
+  right: max(0.65rem, env(safe-area-inset-right, 0px));
+  width: auto;
+  max-width: none;
+  border-radius: 0;
+}
+
+body[data-touch-active="true"][data-touch-layout="phone-landscape"] #hud-tutorial {
+  border-radius: 0;
+}
+
 body[data-touch-active="true"][data-touch-layout="tablet"] .hud-journey {
   top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 4.9rem);
 }
 
 body[data-touch-active="true"][data-touch-layout="phone-landscape"] #hud-toasts {
-  margin-top: 2.15rem;
+  margin-top: 2.2rem;
 }
 
 body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-toasts {
-  margin-top: 2.35rem;
+  margin-top: 2.4rem;
 }
 
-/* Keep chat out of the left thumbstick zone unless actively typing or talking to an NPC. */
+/* Keep chat out of the left movement pad unless actively typing or talking to an NPC. */
 body[data-touch-active="true"]:not([data-chat-open]):not([data-talk]) #hud-chat {
   display: none;
 }
@@ -72,7 +91,7 @@ body[data-talk] #hud-touch.touch-overlay {
   display: none !important;
 }
 
-/* Position vitals cleanly between controls in landscape/tablet and as a slim bottom bar in portrait. */
+/* Position vitals cleanly between controls in landscape/tablet and as a chiseled bottom bar in portrait. */
 body[data-touch-active="true"][data-touch-layout="phone-landscape"] #hud-bottom,
 body[data-touch-active="true"][data-touch-layout="tablet"] #hud-bottom {
   justify-content: center;
@@ -87,8 +106,8 @@ body[data-touch-active="true"][data-touch-layout="tablet"] #hud-dock {
 
 body[data-touch-active="true"][data-touch-layout="phone-landscape"] #hud-vitals {
   width: min(17.5rem, 36vw);
-  background: rgba(18, 21, 26, 0.72);
-  border-color: rgba(128, 138, 152, 0.45);
+  background: rgba(24, 26, 30, 0.86);
+  border-radius: 0;
 }
 
 body[data-touch-active="true"][data-touch-layout="tablet"] #hud-vitals {
@@ -102,31 +121,42 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-bottom {
 
 body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   width: 100%;
-  background: rgba(18, 21, 26, 0.76);
-  border-color: rgba(128, 138, 152, 0.45);
+  background: rgba(24, 26, 30, 0.9);
+  border-radius: 0;
 }
 
-/* ---------------------------------------------------------------- Touch overlay root */
+/* ---------------------------------------------------------------- Touch overlay root (1996 tokens) */
 
 #hud-touch.touch-overlay {
   --touch-scale: 1;
-  --touch-steel-bg: rgba(20, 23, 28, 0.56);
-  --touch-steel-hi: rgba(44, 50, 58, 0.76);
-  --touch-steel-border: rgba(154, 165, 180, 0.48);
-  --touch-steel-inner: rgba(226, 234, 244, 0.14);
-  --touch-amber: #d6a84a;
-  --touch-amber-hi: #f2cb72;
-  --touch-amber-glow: rgba(242, 203, 114, 0.45);
-  --touch-ink: #efe6d2;
-  --touch-ink-dim: #b8c0cc;
+  --px-edge: #060708;
+  --px-stone-hi: #484d56;
+  --px-stone-lo: #32363e;
+  --px-stone-deep: #1b1e23;
+  --px-bevel-out: #8b919c #121417 #121417 #8b919c;
+  --px-bevel-in: #0e1013 #6e747e #6e747e #0e1013;
+  --px-verdigris-hi: #a4dadb;
+  --px-verdigris: #5fa3a5;
+  --px-verdigris-face-hi: #346f72;
+  --px-verdigris-face-lo: #224b4d;
+  --px-verdigris-bevel: #a4dadb #112829 #112829 #a4dadb;
+  --px-crimson-hi: #b56565;
+  --px-crimson-face-hi: #5c2727;
+  --px-crimson-face-lo: #3e1919;
+  --px-crimson-bevel: #b56565 #1a0909 #1a0909 #b56565;
+  --px-ink: #e8ecf1;
+  --px-ink-dim: #aeb5c0;
+  --px-rivet: #9aa1ac;
+  --px-shadow: 2px 2px 0 rgba(0, 0, 0, 0.78);
+  --px-dither: repeating-conic-gradient(rgba(255, 255, 255, 0.035) 0% 25%, transparent 0% 50%) 0 0 / 4px 4px;
   --touch-safe-top: max(0.5rem, env(safe-area-inset-top, 0px));
   --touch-safe-right: max(0.65rem, env(safe-area-inset-right, 0px));
   --touch-safe-bottom: max(0.65rem, env(safe-area-inset-bottom, 0px));
   --touch-safe-left: max(0.65rem, env(safe-area-inset-left, 0px));
-  --stick-size: calc(7.1rem * var(--touch-scale));
-  --knob-size: calc(2.9rem * var(--touch-scale));
-  --act-main: calc(3.85rem * var(--touch-scale));
-  --act-sub: calc(2.95rem * var(--touch-scale));
+  --stick-size: calc(6.9rem * var(--touch-scale));
+  --knob-size: calc(2.65rem * var(--touch-scale));
+  --act-main: calc(3.95rem * var(--touch-scale));
+  --act-sub: calc(3.05rem * var(--touch-scale));
 
   position: fixed;
   inset: 0;
@@ -136,7 +166,8 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-  font-family: var(--font-ui, "Pixelify Sans", system-ui, sans-serif);
+  font-family: var(--font-caps, "DFW Caps", "Silkscreen", "DFW Pixel", monospace);
+  image-rendering: pixelated;
 }
 
 #hud-touch.touch-overlay[hidden] {
@@ -145,74 +176,87 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
 
 #hud-touch.touch-overlay * {
   box-sizing: border-box;
+  border-radius: 0;
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* ---------------------------------------------------------------- Quick-drawer pills (top/corner) */
+#hud-touch .touch-px-icon {
+  display: block;
+  flex: none;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  shape-rendering: crispEdges;
+  filter: drop-shadow(1px 1px 0 #050607);
+}
+
+/* ---------------------------------------------------------------- Quick-drawer bar (1996 granite tabs) */
 
 #hud-touch .touch-drawer {
   position: fixed;
-  top: calc(var(--touch-safe-top) + 2.25rem);
+  top: calc(var(--touch-safe-top) + 2.3rem);
   right: var(--touch-safe-right);
   z-index: 28;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 0.3rem;
+  gap: 4px;
   pointer-events: auto;
   touch-action: manipulation;
 }
 
 #hud-touch .touch-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.25rem;
-  height: 1.8rem;
-  padding: 0 0.52rem;
-  background: linear-gradient(180deg, rgba(46, 51, 60, 0.76), rgba(22, 25, 30, 0.8));
-  border: 1px solid var(--touch-steel-border);
-  box-shadow:
-    inset 0 1px 0 var(--touch-steel-inner),
-    0 2px 6px rgba(0, 0, 0, 0.48);
-  border-radius: 2px;
-  color: var(--touch-ink);
-  font: 600 0.7rem/1 var(--font-ui, system-ui, sans-serif);
+  gap: 5px;
+  height: 1.85rem;
+  padding: 0 7px;
+  background:
+    var(--px-dither),
+    linear-gradient(180deg, rgba(67, 71, 79, 0.9) 0 50%, rgba(48, 52, 58, 0.92) 50% 100%);
+  border: 2px solid;
+  border-color: var(--px-bevel-out);
+  box-shadow: 0 0 0 1px var(--px-edge), var(--px-shadow);
+  color: var(--px-ink);
+  font: 400 0.62rem/1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  text-shadow: 1px 1px 0 #000;
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
-  transition: border-color 90ms ease, background 90ms ease, color 90ms ease, transform 70ms ease;
 }
 
 #hud-touch .touch-pill:active,
 #hud-touch .touch-pill[aria-expanded="true"],
 #hud-touch .touch-pill.is-active {
-  background: linear-gradient(180deg, rgba(164, 124, 44, 0.85), rgba(96, 70, 22, 0.9));
-  border-color: var(--touch-amber-hi);
-  color: #fff8e6;
-  transform: translateY(1px);
+  background:
+    var(--px-dither),
+    linear-gradient(180deg, var(--px-verdigris-face-hi) 0 50%, var(--px-verdigris-face-lo) 50% 100%);
+  border-color: var(--px-bevel-in);
+  box-shadow: 0 0 0 1px var(--px-edge), inset 0 0 0 1px rgba(164, 218, 219, 0.35);
+  color: #f4ffff;
+  transform: translate(1px, 1px);
 }
 
 #hud-touch .touch-pill-icon {
-  color: var(--touch-amber);
-  font-size: 0.82rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
 }
 
 #hud-touch .touch-pill-settings {
-  padding: 0 0.48rem;
-  border-color: rgba(214, 168, 74, 0.52);
+  border-color: #7eaeb0 #142a2b #142a2b #7eaeb0;
 }
 
 /* ---------------------------------------------------------------- Touch look zone (right full-height) */
 
 #hud-touch .touch-look-zone {
   position: fixed;
-  top: calc(var(--touch-safe-top) + 4.35rem);
+  top: calc(var(--touch-safe-top) + 4.45rem);
   right: 0;
   bottom: 0;
   left: 44%;
@@ -223,36 +267,38 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   background: transparent;
 }
 
-/* Subtle tap-to-interact visual feedback ripple */
+/* 1996 pixelated square target reticle feedback on short-tap interact */
 #hud-touch .touch-tap-ripple {
   position: fixed;
-  width: 2.8rem;
-  height: 2.8rem;
-  margin: -1.4rem 0 0 -1.4rem;
-  border-radius: 50%;
-  border: 2px solid var(--touch-amber-hi);
-  background: radial-gradient(circle, rgba(242, 203, 114, 0.28), transparent 68%);
-  box-shadow: 0 0 12px var(--touch-amber-glow);
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border: 2px solid var(--px-verdigris-hi);
+  background:
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) 50% 0 / 2px 6px no-repeat,
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) 50% 100% / 2px 6px no-repeat,
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) 0 50% / 6px 2px no-repeat,
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) 100% 50% / 6px 2px no-repeat;
+  box-shadow: 0 0 0 1px var(--px-edge), inset 0 0 0 1px var(--px-edge);
   pointer-events: none;
   z-index: 29;
-  animation: touch-tap-ring 340ms ease-out forwards;
+  animation: touch-tap-pixel 320ms steps(4, end) forwards;
 }
 
-@keyframes touch-tap-ring {
-  0% { transform: scale(0.45); opacity: 0.95; }
-  100% { transform: scale(1.45); opacity: 0; }
+@keyframes touch-tap-pixel {
+  0% { transform: scale(0.6); opacity: 1; }
+  100% { transform: scale(1.4); opacity: 0; }
 }
 
-/* ---------------------------------------------------------------- Left floating virtual thumbstick */
+/* ---------------------------------------------------------------- Left floating 1996 granite movement pad */
 
 #hud-touch .touch-stick-zone {
   position: fixed;
-  top: calc(var(--touch-safe-top) + 4.35rem);
+  top: calc(var(--touch-safe-top) + 4.45rem);
   left: 0;
   bottom: 0;
   width: 44%;
   height: auto;
-  border-radius: 0;
   background: transparent;
   border: 0;
   z-index: 24;
@@ -266,86 +312,145 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   bottom: calc(var(--touch-safe-bottom) + 0.45rem);
   width: var(--stick-size);
   height: var(--stick-size);
-  border-radius: 50%;
+  /* 1996 recessed granite housing with 4 iron corner rivets & subtle 2x2 pixel dither */
   background:
-    radial-gradient(circle at 50% 50%, rgba(16, 19, 24, 0.25) 0%, rgba(18, 21, 27, 0.58) 72%, rgba(36, 42, 50, 0.72) 100%);
-  border: 2px solid var(--touch-steel-border);
+    linear-gradient(var(--px-rivet), var(--px-rivet)) 3px 3px / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) calc(100% - 3px) 3px / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) 3px calc(100% - 3px) / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) calc(100% - 3px) calc(100% - 3px) / 2px 2px no-repeat,
+    var(--px-dither),
+    rgba(22, 24, 29, 0.72);
+  border: 2px solid;
+  border-color: var(--px-bevel-in);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 0 18px rgba(0, 0, 0, 0.48),
-    0 4px 14px rgba(0, 0, 0, 0.45);
+    0 0 0 2px #3c4048,
+    0 0 0 3px var(--px-edge),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.65),
+    3px 3px 0 rgba(0, 0, 0, 0.72);
   pointer-events: none;
-  transition: opacity 140ms ease, border-color 120ms ease, box-shadow 120ms ease;
-  opacity: 0.84;
+  opacity: 0.88;
 }
 
-/* Auto-sprint outer ring guide (dashed subtle threshold at ~85%) */
+/* Stepped pixel sprint border inside the granite well (~85% run zone) */
 #hud-touch .touch-stick-sprint-ring {
   position: absolute;
-  inset: 7%;
-  border-radius: 50%;
-  border: 1px dashed rgba(214, 168, 74, 0.34);
+  inset: 7px;
+  border: 1px dashed rgba(164, 218, 219, 0.34);
   pointer-events: none;
-  transition: border-color 110ms ease, box-shadow 110ms ease;
 }
 
-/* Cardinal crosshair ticks inside the pad */
+/* Crisp 1px pixel crosshairs */
 #hud-touch .touch-stick-base::before,
 #hud-touch .touch-stick-base::after {
   content: "";
   position: absolute;
-  background: rgba(180, 192, 208, 0.22);
+  background: rgba(154, 161, 172, 0.24);
   pointer-events: none;
 }
 #hud-touch .touch-stick-base::before {
   left: 50%;
-  top: 14%;
-  bottom: 14%;
-  width: 1px;
-  transform: translateX(-0.5px);
+  top: 16px;
+  bottom: 16px;
+  width: 2px;
+  margin-left: -1px;
 }
 #hud-touch .touch-stick-base::after {
   top: 50%;
-  left: 14%;
-  right: 14%;
-  height: 1px;
-  transform: translateY(-0.5px);
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  margin-top: -1px;
+}
+
+/* Cardinal pixel direction notches (N / E / S / W) */
+#hud-touch .touch-stick-dirs {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#hud-touch .touch-dir {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-style: solid;
+}
+
+#hud-touch .touch-dir-n {
+  top: 4px;
+  left: 50%;
+  margin-left: -4px;
+  border-width: 0 4px 5px 4px;
+  border-color: transparent transparent #8892a0 transparent;
+}
+#hud-touch .touch-dir-s {
+  bottom: 4px;
+  left: 50%;
+  margin-left: -4px;
+  border-width: 5px 4px 0 4px;
+  border-color: #8892a0 transparent transparent transparent;
+}
+#hud-touch .touch-dir-w {
+  left: 4px;
+  top: 50%;
+  margin-top: -4px;
+  border-width: 4px 5px 4px 0;
+  border-color: transparent #8892a0 transparent transparent;
+}
+#hud-touch .touch-dir-e {
+  right: 4px;
+  top: 50%;
+  margin-top: -4px;
+  border-width: 4px 0 4px 5px;
+  border-color: transparent transparent transparent #8892a0;
 }
 
 #hud-touch .touch-stick-base.is-active {
   opacity: 1;
-  border-color: rgba(214, 168, 74, 0.75);
+  box-shadow:
+    0 0 0 2px #5fa3a5,
+    0 0 0 3px var(--px-edge),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.7),
+    3px 3px 0 rgba(0, 0, 0, 0.78);
 }
 
 #hud-touch .touch-stick-base.is-sprinting {
-  border-color: var(--touch-amber-hi);
   box-shadow:
-    inset 0 0 0 2px rgba(242, 203, 114, 0.55),
-    0 0 18px var(--touch-amber-glow),
-    0 4px 16px rgba(0, 0, 0, 0.55);
+    0 0 0 2px var(--px-verdigris-hi),
+    0 0 0 3px var(--px-edge),
+    inset 0 0 0 2px rgba(164, 218, 219, 0.55),
+    3px 3px 0 rgba(0, 0, 0, 0.82);
 }
 
 #hud-touch .touch-stick-base.is-sprinting .touch-stick-sprint-ring {
   border-style: solid;
-  border-color: var(--touch-amber-hi);
-  box-shadow: 0 0 10px var(--touch-amber-glow);
+  border-color: var(--px-verdigris-hi);
 }
+
+#hud-touch .touch-stick-base.is-sprinting .touch-dir-n { border-bottom-color: var(--px-verdigris-hi); }
+#hud-touch .touch-stick-base.is-sprinting .touch-dir-s { border-top-color: var(--px-verdigris-hi); }
+#hud-touch .touch-stick-base.is-sprinting .touch-dir-w { border-right-color: var(--px-verdigris-hi); }
+#hud-touch .touch-stick-base.is-sprinting .touch-dir-e { border-left-color: var(--px-verdigris-hi); }
 
 #hud-touch .touch-stick-sprint-tag {
   position: absolute;
   left: 50%;
-  top: -1.15rem;
+  top: -1.45rem;
   transform: translateX(-50%);
-  padding: 0.1rem 0.38rem;
-  background: rgba(28, 22, 12, 0.88);
-  border: 1px solid var(--touch-amber-hi);
-  border-radius: 2px;
-  color: var(--touch-amber-hi);
-  font: 700 0.58rem/1 var(--font-mono, monospace);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  background: linear-gradient(180deg, var(--px-verdigris-face-hi) 0 50%, var(--px-verdigris-face-lo) 50% 100%);
+  border: 2px solid;
+  border-color: var(--px-verdigris-bevel);
+  box-shadow: 0 0 0 1px var(--px-edge), 2px 2px 0 rgba(0, 0, 0, 0.8);
+  color: #f4ffff;
+  font: 400 0.56rem/1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  text-shadow: 1px 1px 0 #000;
   opacity: 0;
-  transition: opacity 100ms ease;
   white-space: nowrap;
 }
 
@@ -353,6 +458,7 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   opacity: 1;
 }
 
+/* Chiseled square iron movement nub with 4 pixel rivets & center verdigris gem */
 #hud-touch .touch-stick-knob {
   position: absolute;
   left: 50%;
@@ -360,32 +466,49 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   width: var(--knob-size);
   height: var(--knob-size);
   margin: calc(var(--knob-size) * -0.5) 0 0 calc(var(--knob-size) * -0.5);
-  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background:
-    radial-gradient(circle at 35% 32%, rgba(168, 178, 194, 0.78), rgba(66, 74, 86, 0.82) 55%, rgba(28, 32, 39, 0.92) 100%);
-  border: 2px solid rgba(212, 220, 232, 0.78);
-  box-shadow:
-    inset 0 1px 2px rgba(255, 255, 255, 0.35),
-    0 3px 10px rgba(0, 0, 0, 0.65);
+    linear-gradient(#c6cdd8, #c6cdd8) 3px 3px / 2px 2px no-repeat,
+    linear-gradient(#c6cdd8, #c6cdd8) calc(100% - 3px) 3px / 2px 2px no-repeat,
+    linear-gradient(#c6cdd8, #c6cdd8) 3px calc(100% - 3px) / 2px 2px no-repeat,
+    linear-gradient(#c6cdd8, #c6cdd8) calc(100% - 3px) calc(100% - 3px) / 2px 2px no-repeat,
+    linear-gradient(180deg, #5d6470 0 50%, #414650 50% 100%);
+  border: 2px solid;
+  border-color: #9ea6b3 #15171b #15171b #9ea6b3;
+  box-shadow: 0 0 0 1px var(--px-edge), 2px 2px 0 rgba(0, 0, 0, 0.82);
   will-change: transform;
-  transition: border-color 100ms ease, background 100ms ease, box-shadow 100ms ease;
+}
+
+#hud-touch .touch-stick-gem {
+  width: 8px;
+  height: 8px;
+  background: linear-gradient(135deg, #a4dadb 0 50%, #3a7b7e 50% 100%);
+  border: 1px solid #090b0d;
+  box-shadow: inset 1px 1px 0 #dffcfc;
 }
 
 #hud-touch .touch-stick-base.is-sprinting .touch-stick-knob {
   background:
-    radial-gradient(circle at 35% 32%, #fbe09a, #d6a84a 58%, #7b5a1e 100%);
-  border-color: #fff4d1;
-  box-shadow:
-    0 0 14px var(--touch-amber-glow),
-    0 3px 10px rgba(0, 0, 0, 0.65);
+    linear-gradient(#f0ffff, #f0ffff) 3px 3px / 2px 2px no-repeat,
+    linear-gradient(#f0ffff, #f0ffff) calc(100% - 3px) 3px / 2px 2px no-repeat,
+    linear-gradient(#f0ffff, #f0ffff) 3px calc(100% - 3px) / 2px 2px no-repeat,
+    linear-gradient(#f0ffff, #f0ffff) calc(100% - 3px) calc(100% - 3px) / 2px 2px no-repeat,
+    linear-gradient(180deg, #3e878b 0 50%, #275a5d 50% 100%);
+  border-color: var(--px-verdigris-bevel);
 }
 
-/* ---------------------------------------------------------------- Right thumb action cluster */
+#hud-touch .touch-stick-base.is-sprinting .touch-stick-gem {
+  background: #f0ffff;
+}
+
+/* ---------------------------------------------------------------- Right thumb 1996 chiseled action keys */
 
 #hud-touch .touch-actions {
   position: fixed;
   right: calc(var(--touch-safe-right) + 0.35rem);
-  bottom: calc(var(--touch-safe-bottom) + 0.4rem);
+  bottom: calc(var(--touch-safe-bottom) + 0.45rem);
   z-index: 26;
   display: grid;
   grid-template-columns: var(--act-sub) var(--act-sub) var(--act-main);
@@ -395,7 +518,7 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
     "crouch jump   attack";
   align-items: center;
   justify-items: center;
-  gap: 0.42rem;
+  gap: 6px;
   pointer-events: none;
   touch-action: manipulation;
 }
@@ -407,36 +530,45 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.12rem;
+  gap: 3px;
   width: var(--act-sub);
   height: var(--act-sub);
   min-height: 0;
-  padding: 0.14rem;
-  border-radius: 50%;
+  padding: 4px 2px 3px;
+  /* Classic 1996 2-tone granite slab with 4 corner iron rivets */
   background:
-    radial-gradient(circle at 36% 28%, rgba(68, 76, 88, 0.78), rgba(26, 30, 36, 0.82) 72%, rgba(16, 18, 22, 0.9) 100%);
-  border: 2px solid var(--touch-steel-border);
-  box-shadow:
-    inset 0 1px 1px var(--touch-steel-inner),
-    0 3px 10px rgba(0, 0, 0, 0.55);
-  color: var(--touch-ink);
-  font: 700 calc(0.54rem * var(--touch-scale)) / 1 var(--font-ui, system-ui, sans-serif);
-  letter-spacing: 0.01em;
+    linear-gradient(var(--px-rivet), var(--px-rivet)) 2px 2px / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) calc(100% - 2px) 2px / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) 2px calc(100% - 2px) / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) calc(100% - 2px) calc(100% - 2px) / 2px 2px no-repeat,
+    var(--px-dither),
+    linear-gradient(180deg, rgba(72, 77, 86, 0.88) 0 50%, rgba(48, 52, 60, 0.92) 50% 100%);
+  border: 2px solid;
+  border-color: var(--px-bevel-out);
+  box-shadow: 0 0 0 1px var(--px-edge), 3px 3px 0 rgba(0, 0, 0, 0.78);
+  color: var(--px-ink);
+  font: 400 calc(0.5rem * var(--touch-scale)) / 1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 1px 1px 0 #000;
   cursor: pointer;
   touch-action: manipulation;
-  transition: transform 70ms ease, border-color 90ms ease, background 90ms ease, box-shadow 90ms ease;
 }
 
 #hud-touch .touch-btn-glyph {
-  font-size: calc(0.86rem * var(--touch-scale));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
-  color: var(--touch-amber);
+}
+
+#hud-touch .touch-btn-icon {
+  width: calc(20px * var(--touch-scale));
+  height: calc(20px * var(--touch-scale));
 }
 
 #hud-touch .touch-btn-label {
-  max-width: 96%;
+  max-width: 94%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -444,78 +576,102 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
 
 #hud-touch .touch-btn-key {
   position: absolute;
-  top: -0.15rem;
-  right: -0.1rem;
-  padding: 0.06rem 0.26rem;
-  background: rgba(16, 19, 24, 0.9);
-  border: 1px solid rgba(214, 168, 74, 0.65);
-  border-radius: 2px;
-  color: var(--touch-amber-hi);
-  font: 700 0.52rem/1 var(--font-mono, monospace);
+  top: -3px;
+  right: -3px;
+  padding: 1px 4px;
+  background: #14171c;
+  border: 1px solid var(--px-verdigris);
+  box-shadow: 1px 1px 0 #000;
+  color: var(--px-verdigris-hi);
+  font: 400 0.48rem/1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
 }
 
 #hud-touch .touch-btn:active,
 #hud-touch .touch-btn.is-pressed,
 #hud-touch .touch-btn.is-active {
   background:
-    radial-gradient(circle at 36% 28%, rgba(214, 168, 74, 0.88), rgba(124, 90, 28, 0.92) 75%, rgba(72, 50, 14, 0.96) 100%);
-  border-color: var(--touch-amber-hi);
-  color: #fffaf0;
-  box-shadow:
-    0 0 14px var(--touch-amber-glow),
-    0 2px 6px rgba(0, 0, 0, 0.65);
-  transform: scale(0.94);
+    linear-gradient(#f0ffff, #f0ffff) 2px 2px / 2px 2px no-repeat,
+    linear-gradient(#f0ffff, #f0ffff) calc(100% - 2px) 2px / 2px 2px no-repeat,
+    linear-gradient(#f0ffff, #f0ffff) 2px calc(100% - 2px) / 2px 2px no-repeat,
+    linear-gradient(#f0ffff, #f0ffff) calc(100% - 2px) calc(100% - 2px) / 2px 2px no-repeat,
+    var(--px-dither),
+    linear-gradient(180deg, var(--px-verdigris-face-hi) 0 50%, var(--px-verdigris-face-lo) 50% 100%);
+  border-color: var(--px-bevel-in);
+  box-shadow: 0 0 0 1px var(--px-edge), inset 0 0 0 1px rgba(164, 218, 219, 0.45);
+  color: #f4ffff;
+  transform: translate(1px, 1px);
 }
 
-#hud-touch .touch-btn:active .touch-btn-glyph,
-#hud-touch .touch-btn.is-active .touch-btn-glyph {
-  color: #fff6dc;
-}
-
+/* Primary Attack keycap: forged crimson-iron slab matching Daggerfall combat chrome */
 #hud-touch #touch-attack {
   grid-area: attack;
   width: var(--act-main);
   height: var(--act-main);
-  border-color: rgba(214, 168, 74, 0.82);
   background:
-    radial-gradient(circle at 35% 28%, rgba(124, 92, 42, 0.8), rgba(52, 38, 22, 0.86) 72%, rgba(26, 20, 14, 0.92) 100%);
-  font-size: calc(0.6rem * var(--touch-scale));
+    linear-gradient(#d99898, #d99898) 3px 3px / 2px 2px no-repeat,
+    linear-gradient(#d99898, #d99898) calc(100% - 3px) 3px / 2px 2px no-repeat,
+    linear-gradient(#d99898, #d99898) 3px calc(100% - 3px) / 2px 2px no-repeat,
+    linear-gradient(#d99898, #d99898) calc(100% - 3px) calc(100% - 3px) / 2px 2px no-repeat,
+    var(--px-dither),
+    linear-gradient(180deg, rgba(96, 40, 40, 0.92) 0 50%, rgba(64, 24, 24, 0.95) 50% 100%);
+  border-color: var(--px-crimson-bevel);
+  font-size: calc(0.56rem * var(--touch-scale));
 }
 
-#hud-touch #touch-attack .touch-btn-glyph {
-  font-size: calc(1.1rem * var(--touch-scale));
-  color: var(--touch-amber-hi);
+#hud-touch #touch-attack .touch-btn-icon {
+  width: calc(26px * var(--touch-scale));
+  height: calc(26px * var(--touch-scale));
 }
 
+#hud-touch #touch-attack:active,
+#hud-touch #touch-attack.is-pressed {
+  background:
+    var(--px-dither),
+    linear-gradient(180deg, #8b3333 0 50%, #5e1f1f 50% 100%);
+  border-color: #180808 #cc7878 #cc7878 #180808;
+}
+
+/* Contextual Use / Interact keycap: verdigris-trimmed granite */
 #hud-touch #touch-use {
   grid-area: use;
   width: calc(var(--act-sub) * 1.06);
   height: calc(var(--act-sub) * 1.06);
-  border-color: rgba(214, 168, 74, 0.6);
+  background:
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) 2px 2px / 2px 2px no-repeat,
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) calc(100% - 2px) 2px / 2px 2px no-repeat,
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) 2px calc(100% - 2px) / 2px 2px no-repeat,
+    linear-gradient(var(--px-verdigris-hi), var(--px-verdigris-hi)) calc(100% - 2px) calc(100% - 2px) / 2px 2px no-repeat,
+    var(--px-dither),
+    linear-gradient(180deg, rgba(46, 86, 88, 0.9) 0 50%, rgba(30, 58, 60, 0.94) 50% 100%);
+  border-color: #82bfc1 #122627 #122627 #82bfc1;
 }
 
 #hud-touch #touch-cast { grid-area: cast; }
 #hud-touch #touch-jump { grid-area: jump; }
 #hud-touch #touch-crouch { grid-area: crouch; }
 
-/* ---------------------------------------------------------------- Touch Settings popover */
+/* ---------------------------------------------------------------- 1996 DOS Touch Settings dialog */
 
 #hud-touch .touch-settings {
   position: fixed;
-  top: calc(var(--touch-safe-top) + 4.45rem);
+  top: calc(var(--touch-safe-top) + 4.55rem);
   right: var(--touch-safe-right);
-  z-index: 32;
+  z-index: 60;
   width: min(17.5rem, calc(100vw - 1.3rem));
-  padding: 0.7rem 0.8rem;
-  background: linear-gradient(180deg, rgba(32, 36, 42, 0.96), rgba(18, 21, 26, 0.97));
-  border: 1px solid var(--touch-amber);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 232, 180, 0.14),
-    0 10px 28px rgba(0, 0, 0, 0.72);
-  border-radius: 3px;
-  color: var(--touch-ink);
+  padding: 10px 12px;
+  background:
+    linear-gradient(var(--px-rivet), var(--px-rivet)) 4px 4px / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) calc(100% - 4px) 4px / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) 4px calc(100% - 4px) / 2px 2px no-repeat,
+    linear-gradient(var(--px-rivet), var(--px-rivet)) calc(100% - 4px) calc(100% - 4px) / 2px 2px no-repeat,
+    var(--px-dither),
+    rgba(28, 31, 36, 0.97);
+  border: 2px solid;
+  border-color: var(--px-bevel-out);
+  box-shadow: 0 0 0 2px var(--px-edge), 5px 5px 0 rgba(0, 0, 0, 0.82);
+  color: var(--px-ink);
   display: grid;
-  gap: 0.55rem;
+  gap: 8px;
   pointer-events: auto;
   touch-action: manipulation;
 }
@@ -528,123 +684,172 @@ body[data-touch-active="true"][data-touch-layout="phone-portrait"] #hud-vitals {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid rgba(154, 165, 180, 0.25);
+  gap: 8px;
+  padding: 4px 6px;
+  margin: -2px -2px 2px;
+  background: linear-gradient(180deg, var(--px-verdigris-face-hi) 0 50%, var(--px-verdigris-face-lo) 50% 100%);
+  border: 1px solid var(--px-edge);
+  box-shadow: inset 1px 1px 0 rgba(164, 218, 219, 0.4);
 }
 
 #hud-touch .touch-settings-title {
   margin: 0;
-  font-size: 0.82rem;
+  font: 400 0.68rem/1.1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--touch-amber-hi);
+  color: #f0ffff;
+  text-shadow: 1px 1px 0 #000;
 }
 
 #hud-touch .touch-settings-close {
-  padding: 0.15rem 0.45rem;
-  background: rgba(42, 47, 56, 0.9);
-  border: 1px solid var(--touch-steel-border);
-  border-radius: 2px;
-  color: var(--touch-ink);
-  font: 700 0.72rem/1.1 var(--font-ui, system-ui, sans-serif);
+  padding: 3px 7px;
+  background: linear-gradient(180deg, #4a4f58 0 50%, #343840 50% 100%);
+  border: 2px solid;
+  border-color: var(--px-bevel-out);
+  box-shadow: 0 0 0 1px var(--px-edge);
+  color: var(--px-ink);
+  font: 400 0.58rem/1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
+  text-transform: uppercase;
+  text-shadow: 1px 1px 0 #000;
   cursor: pointer;
+}
+
+#hud-touch .touch-settings-close:active {
+  border-color: var(--px-bevel-in);
+  transform: translate(1px, 1px);
 }
 
 #hud-touch .touch-set-row {
   display: grid;
-  gap: 0.22rem;
-  font-size: 0.76rem;
+  gap: 4px;
+  font-size: 0.72rem;
 }
 
 #hud-touch .touch-set-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: var(--touch-ink-dim);
+  color: var(--px-ink-dim);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  font: 400 0.58rem/1.1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
 }
 
 #hud-touch .touch-set-val {
-  color: var(--touch-amber-hi);
-  font-family: var(--font-mono, monospace);
+  color: var(--px-verdigris-hi);
+  font-family: var(--font-caps, "DFW Caps", "Silkscreen", monospace);
 }
 
 #hud-touch .touch-mode-group {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 0.25rem;
+  gap: 4px;
 }
 
 #hud-touch .touch-mode-btn {
-  padding: 0.32rem 0.25rem;
-  background: rgba(34, 39, 46, 0.88);
-  border: 1px solid var(--touch-steel-border);
-  border-radius: 2px;
-  color: var(--touch-ink-dim);
-  font: 700 0.68rem/1 var(--font-ui, system-ui, sans-serif);
+  padding: 5px 4px;
+  background: linear-gradient(180deg, #43474f 0 50%, #31343b 50% 100%);
+  border: 2px solid;
+  border-color: var(--px-bevel-out);
+  box-shadow: 0 0 0 1px var(--px-edge);
+  color: var(--px-ink-dim);
+  font: 400 0.58rem/1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
   text-transform: uppercase;
+  text-shadow: 1px 1px 0 #000;
   cursor: pointer;
 }
 
 #hud-touch .touch-mode-btn[aria-pressed="true"] {
-  background: linear-gradient(180deg, rgba(164, 124, 44, 0.88), rgba(98, 72, 22, 0.94));
-  border-color: var(--touch-amber-hi);
-  color: #fff8e6;
+  background: linear-gradient(180deg, var(--px-verdigris-face-hi) 0 50%, var(--px-verdigris-face-lo) 50% 100%);
+  border-color: var(--px-bevel-in);
+  color: #f4ffff;
 }
 
+/* 1996 pixelated range slider with square iron thumb */
 #hud-touch .touch-range {
+  -webkit-appearance: none;
+  appearance: none;
   width: 100%;
-  accent-color: var(--touch-amber);
+  height: 10px;
+  background: #14161a;
+  border: 2px solid;
+  border-color: var(--px-bevel-in);
+  outline: none;
+  cursor: pointer;
+}
+
+#hud-touch .touch-range::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 14px !important;
+  height: 16px !important;
+  border-radius: 0 !important;
+  background: linear-gradient(180deg, var(--px-verdigris) 0 50%, var(--px-verdigris-face-lo) 50% 100%) !important;
+  border: 2px solid !important;
+  border-color: var(--px-verdigris-bevel) !important;
+  box-shadow: 0 0 0 1px var(--px-edge) !important;
+  cursor: pointer;
+}
+
+#hud-touch .touch-range::-moz-range-thumb {
+  width: 14px !important;
+  height: 16px !important;
+  border-radius: 0 !important;
+  background: linear-gradient(180deg, var(--px-verdigris) 0 50%, var(--px-verdigris-face-lo) 50% 100%) !important;
+  border: 2px solid !important;
+  border-color: var(--px-verdigris-bevel) !important;
+  box-shadow: 0 0 0 1px var(--px-edge) !important;
   cursor: pointer;
 }
 
 #hud-touch .touch-check {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  font-size: 0.76rem;
-  color: var(--touch-ink);
+  gap: 8px;
+  font: 400 0.72rem/1.2 var(--font-ui, "DFW Pixel", sans-serif);
+  color: var(--px-ink);
   cursor: pointer;
 }
 
 #hud-touch .touch-check input {
-  accent-color: var(--touch-amber);
-  width: 1rem;
-  height: 1rem;
+  accent-color: var(--px-verdigris);
+  width: 15px;
+  height: 15px;
 }
 
 #hud-touch .touch-settings-foot {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem;
-  padding-top: 0.2rem;
-  border-top: 1px solid rgba(154, 165, 180, 0.2);
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 2px solid #121417;
+  box-shadow: inset 0 1px 0 rgba(130, 136, 148, 0.25);
 }
 
 #hud-touch .touch-profile-badge {
-  font: 600 0.64rem/1 var(--font-mono, monospace);
-  color: var(--touch-ink-dim);
+  font: 400 0.56rem/1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
+  color: var(--px-ink-dim);
   text-transform: uppercase;
 }
 
-/* Discreet restore pill shown only when user explicitly switched touch mode to Off in-session */
+/* Discreet restore tab shown only when user explicitly switched touch mode to Off in-session */
 .touch-restore-pill {
   position: fixed;
   right: max(0.6rem, env(safe-area-inset-right, 0px));
   bottom: max(0.6rem, env(safe-area-inset-bottom, 0px));
   z-index: 25;
-  padding: 0.28rem 0.55rem;
-  background: rgba(22, 25, 31, 0.84);
-  border: 1px solid rgba(214, 168, 74, 0.65);
-  border-radius: 2px;
-  color: #f2cb72;
-  font: 700 0.68rem/1 var(--font-ui, system-ui, sans-serif);
+  padding: 5px 9px;
+  background: linear-gradient(180deg, #346f72 0 50%, #224b4d 50% 100%);
+  border: 2px solid;
+  border-color: #a4dadb #112829 #112829 #a4dadb;
+  border-radius: 0;
+  box-shadow: 0 0 0 1px #060708, 2px 2px 0 rgba(0, 0, 0, 0.8);
+  color: #f4ffff;
+  font: 400 0.6rem/1 var(--font-caps, "DFW Caps", "Silkscreen", monospace);
   letter-spacing: 0.05em;
   text-transform: uppercase;
+  text-shadow: 1px 1px 0 #000;
   pointer-events: auto;
   cursor: pointer;
   touch-action: manipulation;
@@ -656,16 +861,16 @@ body[data-menu] .touch-restore-pill {
 
 /* ---------------------------------------------------------------- Responsive layout profiles */
 
-/* Phone Landscape (e.g. 844x390): ultra-clear middle band, compact top-right pills */
+/* Phone Landscape (e.g. 844x390): ultra-clear middle band, compact chiseled top-right bar */
 #hud-touch[data-touch-layout="phone-landscape"] {
-  --stick-size: calc(6.5rem * var(--touch-scale));
-  --knob-size: calc(2.65rem * var(--touch-scale));
-  --act-main: calc(3.9rem * var(--touch-scale));
-  --act-sub: calc(2.95rem * var(--touch-scale));
+  --stick-size: calc(6.45rem * var(--touch-scale));
+  --knob-size: calc(2.45rem * var(--touch-scale));
+  --act-main: calc(3.95rem * var(--touch-scale));
+  --act-sub: calc(3.0rem * var(--touch-scale));
 }
 
 #hud-touch[data-touch-layout="phone-landscape"] .touch-drawer {
-  top: calc(var(--touch-safe-top) + 2.2rem);
+  top: calc(var(--touch-safe-top) + 2.25rem);
   right: var(--touch-safe-right);
 }
 
@@ -677,65 +882,66 @@ body[data-menu] .touch-restore-pill {
 #hud-touch[data-touch-layout="phone-landscape"] .touch-actions {
   right: calc(var(--touch-safe-right) + 0.5rem);
   bottom: calc(var(--touch-safe-bottom) + 0.45rem);
-  gap: 0.34rem;
+  gap: 5px;
 }
 
 /* Phone Portrait (e.g. 390x844): drawer centered below 2-row top bar; controls sit cleanly above bottom vitals */
 #hud-touch[data-touch-layout="phone-portrait"] {
-  --stick-size: calc(6.3rem * var(--touch-scale));
-  --knob-size: calc(2.55rem * var(--touch-scale));
+  --stick-size: calc(6.25rem * var(--touch-scale));
+  --knob-size: calc(2.35rem * var(--touch-scale));
   --act-main: calc(3.85rem * var(--touch-scale));
   --act-sub: calc(2.9rem * var(--touch-scale));
 }
 
 #hud-touch[data-touch-layout="phone-portrait"] .touch-drawer {
-  top: calc(var(--touch-safe-top) + 4.75rem);
+  top: calc(var(--touch-safe-top) + 4.8rem);
   left: var(--touch-safe-left);
   right: var(--touch-safe-right);
   justify-content: center;
-  gap: 0.25rem;
+  gap: 3px;
 }
 
 #hud-touch[data-touch-layout="phone-portrait"] .touch-pill {
-  padding: 0 0.42rem;
-  font-size: 0.66rem;
-  height: 1.75rem;
+  padding: 0 5px;
+  gap: 4px;
+  font-size: 0.56rem;
+  height: 1.78rem;
 }
 
 #hud-touch[data-touch-layout="phone-portrait"] .touch-stick-zone,
 #hud-touch[data-touch-layout="phone-portrait"] .touch-look-zone {
-  top: calc(var(--touch-safe-top) + 6.9rem);
-  bottom: calc(var(--touch-safe-bottom) + 2.75rem);
+  top: calc(var(--touch-safe-top) + 6.95rem);
+  bottom: calc(var(--touch-safe-bottom) + 2.8rem);
 }
 
 #hud-touch[data-touch-layout="phone-portrait"] .touch-stick-base {
-  left: calc(var(--touch-safe-left) + 0.3rem);
+  left: calc(var(--touch-safe-left) + 0.35rem);
   bottom: 0.7rem;
 }
 
 #hud-touch[data-touch-layout="phone-portrait"] .touch-actions {
-  right: calc(var(--touch-safe-right) + 0.25rem);
-  bottom: calc(var(--touch-safe-bottom) + 3.2rem);
-  gap: 0.34rem;
+  right: calc(var(--touch-safe-right) + 0.3rem);
+  bottom: calc(var(--touch-safe-bottom) + 3.25rem);
+  gap: 5px;
 }
 
 #hud-touch[data-touch-layout="phone-portrait"] .touch-settings {
-  top: calc(var(--touch-safe-top) + 6.9rem);
+  top: calc(var(--touch-safe-top) + 6.95rem);
   right: var(--touch-safe-right);
 }
 
 /* Tablet (>= 600px min dimension): generous targets and bezel margins */
 #hud-touch[data-touch-layout="tablet"] {
-  --stick-size: calc(7.7rem * var(--touch-scale));
-  --knob-size: calc(3.15rem * var(--touch-scale));
-  --act-main: calc(4.15rem * var(--touch-scale));
-  --act-sub: calc(3.15rem * var(--touch-scale));
+  --stick-size: calc(7.6rem * var(--touch-scale));
+  --knob-size: calc(2.95rem * var(--touch-scale));
+  --act-main: calc(4.2rem * var(--touch-scale));
+  --act-sub: calc(3.2rem * var(--touch-scale));
 }
 
 #hud-touch[data-touch-layout="tablet"] .touch-drawer {
   top: calc(var(--touch-safe-top) + 2.65rem);
   right: calc(var(--touch-safe-right) + 0.4rem);
-  gap: 0.38rem;
+  gap: 6px;
 }
 
 #hud-touch[data-touch-layout="tablet"] .touch-stick-base {
@@ -746,7 +952,7 @@ body[data-menu] .touch-restore-pill {
 #hud-touch[data-touch-layout="tablet"] .touch-actions {
   right: calc(var(--touch-safe-right) + 1rem);
   bottom: calc(var(--touch-safe-bottom) + 1rem);
-  gap: 0.5rem;
+  gap: 7px;
 }
 
 /* ---------------------------------------------------------------- Left-handed layout mirroring */
@@ -787,8 +993,4 @@ body[data-menu] .touch-restore-pill {
 
 @media (prefers-reduced-motion: reduce) {
   #hud-touch .touch-tap-ripple { animation: none; opacity: 0; }
-  #hud-touch .touch-btn,
-  #hud-touch .touch-pill,
-  #hud-touch .touch-stick-base,
-  #hud-touch .touch-stick-knob { transition: none; }
 }

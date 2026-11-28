@@ -249,6 +249,38 @@ describe('Touch-look delta math, pitch clamping, and tap-vs-drag discrimination'
   });
 });
 
+import {
+  TOUCH_ICON_GRIDS,
+  compileIconRects,
+  renderPixelIconMarkup,
+} from '../client/lib/touch-icons.js';
+
+describe('1996 pixelated icon set and chiseled-stone touch UI contracts', () => {
+  test('ships custom 16x16 crispEdges pixel-art SVG icons for every mobile action and menu', () => {
+    const expected = ['attack', 'use', 'cast', 'jump', 'crouch', 'journal', 'map', 'inventory', 'rest', 'settings', 'sprint'];
+    for (const name of expected) {
+      const grid = TOUCH_ICON_GRIDS[name];
+      assert.ok(Array.isArray(grid), `missing icon grid: ${name}`);
+      assert.equal(grid.length, 16, `${name} must be 16 rows`);
+      for (const row of grid) assert.equal(row.length, 16, `${name} row must be 16 columns`);
+      const rects = compileIconRects(name);
+      assert.ok(rects.length >= 10, `${name} should compile into pixel rects`);
+      const svg = renderPixelIconMarkup(name, { size: 20 });
+      assert.match(svg, /viewBox="0 0 16 16"/);
+      assert.match(svg, /shape-rendering="crispEdges"/);
+      assert.match(svg, /<rect /);
+    }
+  });
+
+  test('touch.css enforces 1996 hard 0px pixel geometry with zero soft rounded circles', () => {
+    const css = readFileSync(new URL('../client/lib/touch.css', import.meta.url), 'utf8');
+    assert.match(css, /border-radius:\s*0/);
+    assert.match(css, /image-rendering:\s*pixelated/);
+    assert.match(css, /shape-rendering:\s*crispEdges/);
+    assert.doesNotMatch(css, /border-radius:\s*50%/, 'no smooth modern circles in 1996 touch UI');
+  });
+});
+
 describe('Responsive layout profile, persisted preferences, and activation precedence', () => {
   test('detects phone-portrait, phone-landscape, and tablet profiles accurately', () => {
     assert.equal(detectLayoutProfile(390, 844), 'phone-portrait');
