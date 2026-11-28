@@ -39,6 +39,9 @@ import { lookFor, lookOf, sameLook, reskinMesh, skyIndexFor, sceneClimate, hasWi
 import { readClassicSky, skyFileName, DEFAULT_SKY_FRAME } from '../world/scenery/sky.js';
 import { readBlob } from '../world/bsa.js';
 import { WEATHER_PERIOD_HOURS, regionOf } from './atmosphere/calendar.js';
+import {
+  createStreamingScheduler, predictWildernessNeighbors, registerStreamingSource, exposeStreamingStats,
+} from '../world/streaming.js';
 
 export const name = 'wilderness';
 export const SCENE_URL = '/api/wilderness/scene';
@@ -139,6 +142,8 @@ export function install(api, {
     lastSweep: 0,
     frames: { total: 0, empty: 0, jumps: 0, duplicates: 0, maxStep: 0, log: [] },
     lastCam: null,
+    velocity: { vx: 0, vz: 0 },
+    streamMetrics: { hits: 0, misses: 0 },
     timeline: [], // [t, dt, E, S, location] per exterior frame
     // Seasonal look (client/world/exterior/season.js)
     clockKnown: false, // the server's clock event arrived: the season is the shared one, not a guess
@@ -159,10 +164,21 @@ export function install(api, {
 
   // ------------------------------------------------------------------ builders
 
+  const prefetcher = createStreamingScheduler({
+    maxConcurrent: 2,
+    maxEntries: DESCRIPTORS,
+    maxBytes: 8 * 1024 * 1024,
+    now,
+  });
+
   function descriptor(location) {
+    if (prefetcher.has(location)) return Promise.resolve(prefetcher.get(location));
     let p = S.descriptors.get(location);
     if (!p) {
-      p = fetchDescriptor(location, { fetchFn });
+      p = fetchDescriptor(location, { fetchFn }).then((d) => {
+        prefetcher.set(location, d);
+        return d;
+      });
       S.descriptors.set(location, p);
       p.catch(() => S.descriptors.delete(location));
       if (S.descriptors.size > DESCRIPTORS) S.descriptors.delete(S.descriptors.keys().next().value);
@@ -526,6 +542,41 @@ export function install(api, {
     // destination until the next frame. Do not start building that distant pixel.
     const at = api.frame?.location === view ? api.frame.camera : null;
     const plan = stream.plan(view, at && { x: at.x, z: at.z });
+    if (at) {
+      const px = stream.pixelOf(view);
+      if (px) {
+        const anchorView = stream.anchor(view);
+        const anchorSurround = plan.surround ? stream.anchor(plan.surround) : null;
+        const localX = anchorView && anchorSurround ? at.x + (anchorView.e - anchorSurround.e) : at.x;
+        const localZ = anchorView && anchorSurround ? at.z + (anchorView.s - anchorSurround.s) : at.z;
+        const surroundMesh = plan.surround ? stream.ready(plan.surround) : null;
+        const towns = surroundMesh?.wilderness?.towns ?? [];
+        const predicted = predictWildernessNeighbors({
+          px: px.px,
+          py: px.py,
+          x: localX,
+          z: localZ,
+          vx: S.velocity.vx,
+          vz: S.velocity.vz,
+          yaw: at.yaw,
+          towns,
+          inTown: isTownId(view),
+        });
+        for (const cand of predicted) {
+          if (cand.kind === 'wilderness' && (cand.cone === 'forward' || cand.nearEdge)) {
+            prefetcher.prefetch(
+              cand.key,
+              ({ signal }) => fetchDescriptor(cand.key, { fetchFn, signal }),
+              { priority: cand.priority, scope: view, category: 'wilderness-descriptor' },
+            );
+          }
+          if (cand.nearEdge || cand.gateApproach || plan.need.has(cand.key)) {
+            const cur = plan.need.get(cand.key) ?? -1;
+            if (cand.priority > cur) plan.need.set(cand.key, cand.priority);
+          }
+        }
+      }
+    }
     stream.pin(plan.need.keys());
     for (const [key, priority] of plan.need) if (key !== view || !stream.ready(key)) stream.request(key, priority);
     // While an old scene is drawn in the new frame, its layers keep their old placement too.
@@ -625,11 +676,13 @@ export function install(api, {
     if (S.failedLocation === location) return;
     const mesh = stream.ready(location);
     if (mesh) {
+      S.streamMetrics.hits++;
       if (api.town === mesh) return;
       api.setScene(mesh, { location }).then((applied) => { if (applied) ready(location, mesh); });
       return;
     }
     if (S.loading?.location === location) return;
+    S.streamMetrics.misses++;
     S.loading = { location };
     S.status = 'loading';
     S.error = null;
@@ -685,6 +738,9 @@ export function install(api, {
       if (S.view) for (const k of stream.plan(S.view).need.keys()) keep.add(k);
       if (S.view && !isExterior(loc)) keep.clear();
       stream.cancelExcept(keep);
+      if (!S.crossing || !isExterior(loc)) {
+        prefetcher.onTeleport(isExterior(loc) ? loc : null);
+      }
       if (S.reskin && !drawnMeshes().has(S.reskin.mesh)) {
         S.reskin.ctrl.aborted = true;
         S.reskin = null;
@@ -746,7 +802,7 @@ export function install(api, {
     if (t - S.lastSweep > SWEEP_MS) { S.lastSweep = t; stream.enforce(true); }
     // Continuity: the camera in absolute exterior coordinates must not jump between frames.
     const cam = f?.camera;
-    if (!cam || !isExterior(api.location)) { S.lastCam = null; return; }
+    if (!cam || !isExterior(api.location)) { S.lastCam = null; S.velocity = { vx: 0, vz: 0 }; return; }
     const r = f.renderer ?? rendererNow();
     S.frames.total++;
     const drawn = !!r?.mesh && exteriorMesh(r.town);
@@ -762,11 +818,22 @@ export function install(api, {
     S.timeline.push([Math.round(t), S.lastCam ? Math.round(t - S.lastCam.at) : 0, +abs.e.toFixed(2), +abs.s.toFixed(2), api.location]);
     if (S.timeline.length > 4000) S.timeline.splice(0, 1000);
     if (S.lastCam) {
+      const dtMs = Math.max(0, t - S.lastCam.at);
       const step = Math.hypot(abs.e - S.lastCam.e, abs.s - S.lastCam.s);
       // Faster than any walk or ride could cover in this frame's time: the view jumped.
-      const allowed = 1 + 20 * Math.max(0, t - S.lastCam.at) / 1000;
+      const allowed = 1 + 20 * dtMs / 1000;
       S.frames.maxStep = Math.max(S.frames.maxStep, step);
-      if (step > allowed) { S.frames.jumps++; S.frames.log.push({ at: t, step, location: api.location }); if (S.frames.log.length > 20) S.frames.log.shift(); }
+      if (step > allowed) {
+        S.frames.jumps++;
+        S.frames.log.push({ at: t, step, location: api.location });
+        if (S.frames.log.length > 20) S.frames.log.shift();
+        S.velocity = { vx: 0, vz: 0 };
+      } else if (dtMs > 0) {
+        const dtSec = dtMs / 1000;
+        const ivx = (abs.e - S.lastCam.e) / dtSec;
+        const ivz = (abs.s - S.lastCam.s) / dtSec;
+        S.velocity = { vx: S.velocity.vx * 0.5 + ivx * 0.5, vz: S.velocity.vz * 0.5 + ivz * 0.5 };
+      }
     }
     S.lastCam = abs;
   }
@@ -911,6 +978,26 @@ export function install(api, {
     resetFrames() { S.frames = { total: 0, empty: 0, jumps: 0, duplicates: 0, maxStep: 0, log: [] }; S.lastCam = null; },
   };
 
+  const unregisterStreaming = registerStreamingSource('exterior', () => {
+    const p = prefetcher.stats();
+    const s = stream.stats();
+    return {
+      hits: p.hits + S.streamMetrics.hits,
+      misses: p.misses + S.streamMetrics.misses,
+      prefetched: p.prefetched + s.built,
+      inFlight: p.inFlight + s.loading,
+      queued: p.queued + s.queued,
+      cancelled: p.cancelled + s.cancelled,
+      failed: p.failed + s.failed,
+      cachedEntries: p.cachedEntries + s.wild + s.town,
+      cachedBytes: p.cachedBytes + s.cpuBytes,
+      evictions: p.evictions + s.evicted,
+      avgPrefetchMs: p.avgPrefetchMs,
+    };
+  });
+  exposeStreamingStats(api);
+  if (globalThis.dfwGame && globalThis.dfwGame !== api) exposeStreamingStats(globalThis.dfwGame);
+
   if (api.town && exteriorMesh(api.town) && isExterior(api.location)) onScene(api.town);
   if (api.location) sync();
 
@@ -919,9 +1006,12 @@ export function install(api, {
     get scene() { return S.scene; },
     get error() { return S.error; },
     stream,
-    reload() { stream.clear(); S.descriptors.clear(); S.failedLocation = null; S.view = null; sync(); },
+    prefetcher,
+    reload() { stream.clear(); prefetcher.clear(); S.descriptors.clear(); S.failedLocation = null; S.view = null; sync(); },
     dispose() {
       for (const f of off) f();
+      unregisterStreaming();
+      prefetcher.clear();
       clearView();
       stream.clear();
       for (const f of S.flats.values()) f.pass?.release();

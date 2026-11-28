@@ -17,6 +17,9 @@ import {
 import { directAction, mechanismAimPoints, mechanismBounds, mechanismLabel, opcodeFamily } from '../world/interiors/dungeonActions.js';
 import { parseTextRsc } from './character/classic.js';
 import { GRAVEYARD_ACCESS } from '../world/interiors/dungeonAccess.js';
+import {
+  createStreamingScheduler, predictNearbyDoors, registerStreamingSource, exposeStreamingStats,
+} from '../world/streaming.js';
 
 export const name = 'interiors';
 /** Prompt distance; the server accepts up to 3 m so a prompt never offers a door the server would refuse. */
@@ -31,6 +34,7 @@ export function townDoors(portals) {
       // A ship cabin door is offered only on its own deck (the server requires the same floor).
       const floor = buildingDoorFloor(b, d);
       out.push({ portalId: b.portalId, label: b.name || buildingTypeName(b.buildingType), x: d.x, z: d.z, kind: 'building',
+        ...(b.target ? { target: b.target } : {}),
         ...(floor === null ? {} : { floor }) });
     }
   }
@@ -39,6 +43,7 @@ export function townDoors(portals) {
       portalId: portals.dungeon.portalId,
       label: d.access === GRAVEYARD_ACCESS ? 'Crypt access (compatibility)' : portals.dungeon.name,
       x: d.x, z: d.z, kind: 'dungeon',
+      ...(portals.dungeon.target ? { target: portals.dungeon.target } : {}),
     });
   }
   return out;
@@ -89,7 +94,21 @@ export function install(api, opts = {}) {
     mechanisms: [],
     exits: [],
     syncLoc: null,
+    lastPrefetchAt: -Infinity,
+    lastPrefetchPos: null,
+    lastCam: null,
   };
+
+  const now = opts.now ?? (() => (globalThis.performance?.now?.() ?? Date.now()));
+  const scheduler = opts.scheduler ?? createStreamingScheduler({
+    maxConcurrent: opts.maxConcurrent ?? 2,
+    maxEntries: opts.maxCachedInteriors ?? 12,
+    maxBytes: opts.maxCachedBytes ?? 64 * 1024 * 1024,
+    now,
+  });
+  const unregisterStreaming = registerStreamingSource('interiors', () => scheduler.stats());
+  exposeStreamingStats(api);
+  if (globalThis.dfwGame && globalThis.dfwGame !== api) exposeStreamingStats(globalThis.dfwGame);
 
   const filesNow = () => (api.files ? [...api.files] : []);
   function data() {
@@ -174,6 +193,71 @@ export function install(api, opts = {}) {
 
   // ---------------------------------------------------------------- instance scenes
 
+  async function loadSceneRaw(loc, parsed, signal) {
+    if (signal?.aborted) {
+      const err = new Error('Interior prefetch cancelled');
+      err.name = 'AbortError';
+      throw err;
+    }
+    const scene = opts.loadScene
+      ? await opts.loadScene(loc, { signal })
+      : await data().then((d) => (parsed.kind === 'dungeon' ? loadDungeon(d, loc) : loadInterior(d, loc)));
+    if (signal?.aborted) {
+      const err = new Error('Interior prefetch cancelled');
+      err.name = 'AbortError';
+      throw err;
+    }
+    return scene;
+  }
+
+  function prefetchApproachingDoors(cam) {
+    const loc = api.location;
+    const p = parseLocation(loc);
+    if (!p || p.kind !== 'town') return;
+    if (!opts.loadScene && !filesNow().length) return;
+    const doors = S.doors.get(loc);
+    if (!doors?.length) return;
+
+    const t = now();
+    let vx = 0, vz = 0;
+    if (S.lastCam && S.lastCam.loc === loc) {
+      const dt = (t - S.lastCam.t) / 1000;
+      if (dt > 0.005 && dt < 2) {
+        vx = (cam.x - S.lastCam.x) / dt;
+        vz = (cam.z - S.lastCam.z) / dt;
+      }
+    }
+    S.lastCam = { loc, x: cam.x, z: cam.z, t };
+
+    const moved = S.lastPrefetchPos && S.lastPrefetchPos.loc === loc
+      ? Math.hypot(cam.x - S.lastPrefetchPos.x, cam.z - S.lastPrefetchPos.z)
+      : Infinity;
+    const interval = opts.prefetchIntervalMs ?? 250;
+    if (t - S.lastPrefetchAt < interval && moved < 1.5) return;
+    S.lastPrefetchAt = t;
+    S.lastPrefetchPos = { loc, x: cam.x, z: cam.z };
+
+    const predicted = predictNearbyDoors(
+      doors,
+      { x: cam.x, y: cam.y, z: cam.z, yaw: cam.yaw, vx, vz },
+      {
+        radius: opts.prefetchRadius ?? 18,
+        maxCount: opts.maxDoorPrefetch ?? 3,
+        dungeonRadius: opts.dungeonPrefetchRadius ?? 10,
+        townLocation: loc,
+      },
+    );
+    for (const cand of predicted) {
+      const targetParsed = parseLocation(cand.target);
+      if (!targetParsed || targetParsed.kind === 'town') continue;
+      scheduler.prefetch(
+        cand.target,
+        ({ signal }) => loadSceneRaw(cand.target, targetParsed, signal),
+        { priority: cand.priority, scope: loc, category: cand.kind },
+      );
+    }
+  }
+
   function syncScene() {
     if (api.state?.character?.character?.created === false) return;
     const loc = api.location;
@@ -187,9 +271,11 @@ export function install(api, opts = {}) {
     if (!opts.loadScene && !filesNow().length) return;
     S.loading = loc;
     S.error = null;
-    const job = opts.loadScene
-      ? Promise.resolve().then(() => opts.loadScene(loc))
-      : data().then((d) => (p.kind === 'dungeon' ? loadDungeon(d, loc) : loadInterior(d, loc)));
+    const job = scheduler.load(
+      loc,
+      ({ signal }) => loadSceneRaw(loc, p, signal),
+      { priority: 10, scope: loc, category: p.kind },
+    );
     api
       .setScene(job, { location: loc })
       .then((applied) => {
@@ -198,6 +284,7 @@ export function install(api, opts = {}) {
       })
       .catch((err) => {
         if (S.loading === loc) S.loading = null;
+        if (err?.name === 'AbortError') return;
         S.error = { location: loc, message: err?.message || String(err) };
         api.emit('sceneError', { location: loc, message: S.error.message, source: 'interiors' });
         api.message?.(`Could not draw this place: ${S.error.message}`, { kind: 'error' });
@@ -343,6 +430,9 @@ export function install(api, opts = {}) {
   });
   api.on('location', () => {
     S.near = null;
+    S.lastCam = null;
+    S.lastPrefetchPos = null;
+    scheduler.onTeleport(api.location);
     closeAnswer();
     showPrompt(null);
     syncScene();
@@ -359,6 +449,7 @@ export function install(api, opts = {}) {
   api.on('assets', () => {
     S.data = null;
     S.doors.clear();
+    scheduler.clear();
     if (api.town) survey(api.town);
     syncScene();
   });
@@ -366,6 +457,7 @@ export function install(api, opts = {}) {
     const cam = f?.camera;
     if (!cam) return;
     if (!S.doors.size && f.town && !f.town.kind) survey(f.town);
+    prefetchApproachingDoors(cam);
     const near = nearestDoor(currentDoors(), cam.x, cam.z, REACH, cam.y) ?? mechanismNear(cam);
     if (near !== S.near) {
       S.near = near;
@@ -440,6 +532,7 @@ export function install(api, opts = {}) {
       else if (ev.pool === 'poison' && ev.contracted?.length) api.message?.('You have been poisoned.', { kind: 'error' });
     }
     if (ev?.kind !== 'teleport') return;
+    scheduler.onTeleport(ev.location);
     api.emit('teleport', { location: ev.location, x: ev.x, y: ev.y, z: ev.z, yaw: ev.yaw });
     if (ev.location === api.location) return;
     const inside = parseLocation(ev.location)?.kind;
@@ -456,6 +549,14 @@ export function install(api, opts = {}) {
   }
   if (api.town) survey(api.town);
   if (api.location) syncScene();
+
+  return {
+    streaming: scheduler,
+    dispose() {
+      unregisterStreaming();
+      scheduler.clear();
+    },
+  };
 }
 
 export default { name, install };

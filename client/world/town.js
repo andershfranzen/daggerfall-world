@@ -21,8 +21,25 @@ import { WorldDataError } from './errors.js';
 import { defaultWorldData, readLocationReplaced, resolveRmbBlock, rmbModelLocal } from './wilderness/replacements.js';
 import { townFlatColliders } from './scenery/colliders.js';
 import { GATE_OPEN, GATE_CLOSED, isCityGate } from './cityGates.js';
+import { createStreamCache, registerStreamingSource } from './streaming.js';
 
 export { WorldDataError };
+
+const objectIds = new WeakMap();
+let nextObjectId = 1;
+const idOfObject = (obj, fallback = 'none') => {
+  if (!obj || typeof obj !== 'object') return fallback;
+  let id = objectIds.get(obj);
+  if (!id) { id = `o${nextObjectId++}`; objectIds.set(obj, id); }
+  return id;
+};
+
+const townBlockCache = createStreamCache({ maxEntries: 96, maxBytes: 24 * 1024 * 1024 });
+registerStreamingSource('townBlocks', () => townBlockCache.stats());
+
+/** Shared warm LRU cache of parsed town RMB blocks (reused across adjacent towns & reloads). */
+export function getTownBlockCache() { return townBlockCache; }
+export function clearTownBlockCache(opts) { townBlockCache.clear(opts); }
 
 export const DEFAULT_TOWN = Object.freeze({ region: 'Daggerfall', location: 'Gothway Garden' });
 
@@ -434,15 +451,25 @@ export async function loadTown(files, options = {}) {
   const groundArchive = winter && climate.climateBase !== 0 ? climate.groundArchive + 1 : climate.groundArchive;
 
   // --- Blocks and model instances (Unity space) ---
+  const blockCache = options.blockCache === undefined ? townBlockCache : options.blockCache;
+  const blockScope = blockCache ? `${idOfObject(blocksF)}:${idOfObject(worldData, 'vanilla')}` : null;
   const blocks = [];
   const instances = []; // { modelId, place(x,y,z) -> [x,y,z] }
   for (let by = 0; by < loc.height; by++) {
     for (let bx = 0; bx < loc.width; bx++) {
       const wanted = loc.blockNames[by * loc.width + bx];
-      const r = await resolveRmbBlock(blocksBsa, wanted, worldData);
-      if (r.index < 0) throw new WorldDataError(`BLOCKS.BSA: block ${wanted} (used by ${loc.name}) is missing`);
-      const bytes = r.block ? null : await blocksBsa.read(r.index);
-      const rmb = r.block ?? parseRmb(bytes, r.name);
+      const cacheKey = blockCache ? `${blockScope}:${String(wanted).toUpperCase()}` : null;
+      const warm = cacheKey ? blockCache.get(cacheKey) : undefined;
+      let rmb, bytes;
+      if (warm) {
+        ({ rmb, bytes } = warm);
+      } else {
+        const r = await resolveRmbBlock(blocksBsa, wanted, worldData);
+        if (r.index < 0) throw new WorldDataError(`BLOCKS.BSA: block ${wanted} (used by ${loc.name}) is missing`);
+        bytes = r.block ? null : await blocksBsa.read(r.index);
+        rmb = r.block ?? parseRmb(bytes, r.name);
+        if (cacheKey) blockCache.set(cacheKey, { rmb, bytes }, { bytes: (bytes?.byteLength ?? 4096) + 2048 });
+      }
       const ox = bx * BLOCK_SIZE, oz = by * BLOCK_SIZE;
       blocks.push({ name: rmb.name, x: bx, y: by, rmb, bytes });
       for (const sub of rmb.subRecords) {
