@@ -9,7 +9,7 @@ export const CORRECTIONS = Object.freeze({
     adapt: (lines) => lines.map((line) => line === 'Place _L.00_ remote dungeon14' ? `${line} only` : line),
   },
   _TUTOR__: {
-    note: 'Leaving Privateer’s Hold stops stale indoor lesson timers, indoor follow-ups only start inside the Hold, and arriving in Daggerfall city fires Lesson 9 only once.',
+    note: 'Leaving Privateer’s Hold latches exit once, stops stale indoor lesson timers, indoor follow-ups only start inside the Hold before exit, and arriving in Daggerfall city fires Lesson 9 only once.',
     adapt: (lines) => {
       const indoorFollow = {
         '_S.16_': '_S.04_',
@@ -19,13 +19,18 @@ export const CORRECTIONS = Object.freeze({
         '_S.20_': '_S.08_',
       };
       let currentTask = null;
-      const extra = ['', 'variable _atdf_'];
-      const adapted = lines.map((line) => {
+      const extra = [
+        '', 'variable _atdf_',
+        '', 'variable _exited_',
+        '', '_watchdf_ task:', '\twhen _exited_', '\tpc at _L.01_ set _atdf_',
+      ];
+      const adapted = lines.flatMap((line) => {
         const m = /^(_S\.\d+_) task:$/.exec(line);
         if (m) currentTask = m[1];
-        if (line === '\tpc at _L.01_ set _S.25_') return '\tpc at _L.01_ set _atdf_';
+        if (line === '\tpc at _L.01_ set _S.25_') return [];
         if (line === '\tsay 1040') {
           return [
+            '\tstart task _exited_',
             '\tstop timer _S.03_',
             '\tstop timer _S.04_',
             '\tstop timer _S.05_',
@@ -33,31 +38,48 @@ export const CORRECTIONS = Object.freeze({
             '\tstop timer _S.07_',
             '\tstop timer _S.08_',
             line,
-          ].join('\n');
+          ];
         }
-        if (line === '_S.25_ task:') return '_S.25_ task:\n\twhen _atdf_ and not _S.22_';
+        if (currentTask === '_S.15_' && line === '\tprompt 1041 yes _S.21_ no _S.02_') {
+          return [line, '\tunset _S.15_'];
+        }
+        if (line === '_S.25_ task:') return ['_S.25_ task:', '\twhen _atdf_ and not _S.22_'];
+        if (currentTask === '_S.25_' && line === '\tprompt 1046 yes _S.22_ no _S.02_') {
+          return [line, '\tunset _S.25_'];
+        }
         if (currentTask && indoorFollow[currentTask] && line === `\tstart timer ${indoorFollow[currentTask]}`) {
           const timer = indoorFollow[currentTask];
           const gate = `_hold_${currentTask.slice(1, -1)}_`;
-          extra.push('', `${gate} task:`, `\twhen ${currentTask} and _S.00_`, `\tstart timer ${timer}`);
-          return '';
+          extra.push('', `${gate} task:`, `\twhen ${currentTask} and _S.00_ and not _exited_`, `\tstart timer ${timer}`);
+          return [];
         }
-        return line;
+        return [line];
       });
       return [...adapted, ...extra];
     },
   },
   _BRISIEN: {
-    note: 'The starting dungeon holds the contact clock until the character leaves, as in the _BRISIEN exit task.',
-    adapt: (lines) => [
-      ...lines.map((line) => {
-        if (line === '\tpc at _L.00_ set _S.05_') return '\tpc at _L.00_ set _inhold_';
-        if (line === '_S.05_ task:') return '_S.05_ task:\n\twhen not _inhold_';
-        if (line === '\tremove log step 0') return `${line}\n\tunset _S.05_`;
-        return line;
-      }),
-      '', 'variable _inhold_',
-    ],
+    note: 'The starting dungeon holds the contact clock until the character leaves, meeting Lady Brisienna cancels reminder/expiry tasks, and final expiry hides her from the tavern.',
+    adapt: (lines) => {
+      let currentTask = null;
+      return [
+        ...lines.map((line) => {
+          const m = /^(_S\.\d+_) task:$/.exec(line);
+          if (m) currentTask = m[1];
+          if (line === '\tpc at _L.00_ set _S.05_') return '\tpc at _L.00_ set _inhold_';
+          if (line === '_S.05_ task:') return '_S.05_ task:\n\twhen not _inhold_';
+          if (line === '\tremove log step 0') return `${line}\n\tunset _S.05_`;
+          if (currentTask === '_S.02_' && line === '\tgive pc _I.02_ notify 1026') {
+            return `${line}\n\thide npc _P.00_\n\tunset _S.03_`;
+          }
+          if (currentTask === '_S.03_' && line === '\tsay 1016') {
+            return `${line}\n\tunset _S.01_ _S.02_`;
+          }
+          return line;
+        }),
+        '', 'variable _inhold_',
+      ];
+    },
   },
   S0000007: {
     note: 'Cyndassa’s hunt places the werewolf at Tristore spawn marker 1 and starts the courier episode after a return audience following the kill.',

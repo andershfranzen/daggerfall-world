@@ -98,7 +98,7 @@ export function acceptsCampaignGlobal(player, location, index) {
   return !!quest && Object.values(quest.items).some((item) => item.className === 'organs' && item.held);
 }
 
-/** Put the destinations disclosed by source letters and the Totem handover onto the player's travel map. */
+/** Put the destinations disclosed by source letters and the Totem handover onto the player's travel map and automap. */
 export function revealCampaignDestination(services, player, instance, message) {
   let building;
   if (instance.name === '_BRISIEN' && message === 1026) building = 'tavern';
@@ -112,6 +112,19 @@ export function revealCampaignDestination(services, player, instance, message) {
     if (message === 1034) building = 'temple';
   }
   if (!building) return;
-  const destination = Object.values(instance.places).find((place) => place.building === building)?.location;
-  if (destination) services.travel?.discover?.(player, destination);
+  const place = Object.values(instance.places ?? {}).find((p) => p?.building === building);
+  if (!place) return;
+  if (place.location) services.travel?.discover?.(player, place.location);
+  // Pin Lady Brisienna's tavern on the player's town automap once her invitation or reminder arrives
+  // (and never after she has already departed in _S.02_).
+  if (instance.name === '_BRISIEN' && message === 1026 && !instance.tasks?.['s.02']?.t && !place.clueLearned) {
+    place.clue = place.buildingName ? `${place.buildingName} (Lady Brisienna)` : 'Lady Brisienna’s tavern';
+    if (place.interior && services.automap?.learnPlace) {
+      const portal = services.portals?.into?.(place.interior);
+      if (portal) {
+        services.automap.learnPlace(player, { town: portal.from, portalId: portal.id, label: place.clue });
+        place.clueLearned = true;
+      }
+    }
+  }
 }

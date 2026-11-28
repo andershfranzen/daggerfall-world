@@ -17,11 +17,11 @@ const NOTES = Object.freeze({
   1055: 'Daggerfall World note: The tutorial is complete. Open your Journal (J) to follow Lady Brisienna’s letter, or talk to townsfolk (G) to find work.',
 });
 
-/** Attach Daggerfall World controls/auto-save guidance to a _TUTOR__ message when applicable. */
+/** Attach Daggerfall World controls/auto-save guidance to a _TUTOR__ message when applicable (idempotent). */
 export function annotateTutorialText(questName, messageId, text) {
   if (questName !== '_TUTOR__' || !text) return text;
   const note = NOTES[messageId];
-  if (!note) return text;
+  if (!note || text.includes(note)) return text;
   // Put the save-game and travel guidance first so players see accurate shared-world instructions immediately.
   if (messageId === 1030 || messageId === 1041) return `${note}\n\n${text}`;
   return `${text}\n\n${note}`;

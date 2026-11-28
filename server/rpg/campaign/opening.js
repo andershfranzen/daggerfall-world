@@ -45,6 +45,11 @@ export function installCampaignOpening(ctx, { definition, start, run }) {
   const ready = Promise.resolve().then(() => installed() ? prepare() : undefined).catch(warn);
   ctx.on('characterCreated', ({ player }) => {
     if (!installed()) return;
+    const existing = [
+      ...(player.rpg?.quests?.active ?? []),
+      ...(player.rpg?.quests?.done ?? []),
+    ];
+    if (existing.some((q) => q?.name === TUTORIAL || q?.name === CONTACT)) return;
     if (!opening) {
       prepare().catch(warn);
       if (prepareError) throw new Error(`The starting dungeon is unavailable. ${prepareError.message}`);
