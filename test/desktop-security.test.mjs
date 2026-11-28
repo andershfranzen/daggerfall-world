@@ -268,13 +268,15 @@ test('packaging: no game data anywhere in the desktop sources', () => {
   assert.ok(total < 2 * 1024 * 1024, `desktop sources stay small (${total} bytes)`);
 });
 
-test('CI: one workflow builds and tests all three platforms without publishing', () => {
+test('CI: one workflow builds and tests all three platforms and only publishes from push/dispatch', () => {
   const yml = readFileSync(join(DESKTOP, '..', '.github', 'workflows', 'desktop.yml'), 'utf8');
   for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest']) assert.match(yml, new RegExp(os));
   assert.match(yml, /npm test/);
   assert.match(yml, /upload-artifact/);
-  assert.match(yml, /permissions:\n\s+contents: read/);
+  assert.match(yml, /download-artifact/);
+  assert.match(yml, /\npermissions:\n\s+contents: read/);
   assert.match(yml, /persist-credentials: false/);
-  assert.doesNotMatch(yml, /pull_request_target|secrets\.|--publish (always|onTag)|GH_TOKEN|contents: write/);
+  assert.match(yml, /if:\s*github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'/);
+  assert.doesNotMatch(yml, /pull_request_target|secrets\.|--publish (always|onTag)/);
   for (const uses of yml.matchAll(/uses:\s*(\S+)/g)) assert.match(uses[1], /@[0-9a-f]{40}$/, `${uses[1]} is pinned to a commit`);
 });
