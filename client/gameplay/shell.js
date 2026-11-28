@@ -129,6 +129,7 @@ export const MOVABLE_HUD_WIDGETS = Object.freeze([
   { id: 'hud-quickslots', key: 'quickslots', label: 'Quickslots' },
   { id: 'hud-conveniences', key: 'conveniences', label: 'HUD counters' },
   { id: 'hud-minimap', key: 'minimap', label: 'Dungeon minimap' },
+  { id: 'hud-journey', key: 'journey', label: 'Journey overlay' },
 ]);
 
 export function normalizeMoveBindings(saved) {

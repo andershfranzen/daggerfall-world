@@ -29,7 +29,7 @@ globalThis.Node = Node0;
 globalThis.document = { createElement: (t) => new El0(t), createTextNode: (t) => new Text0(t), body: new El0('body') };
 document.body.dataset = {};
 
-const { install, journalState, questDeadline, questGiversHere } = await import('../client/gameplay/quests.js');
+const { install, journalState, questDeadline, questGiversHere, describeQuestStep, selectTrackedQuest } = await import('../client/gameplay/quests.js');
 const { createGameplayApi } = await import('../client/gameplay/api.js');
 
 function harness() {
@@ -284,4 +284,81 @@ test('opening quest events wait until leaving the loading/creation screen', () =
   h.api.screen = 'game';
   h.api.emit('screen', 'game');
   assert.ok(h.notes.some((n) => n.includes('Welcome to Privateer')), 'queued toast flushes once game screen is visible');
+});
+
+test('describeQuestStep and selectTrackedQuest derive clear next-step guidance for story and generic quests', () => {
+  const hold = "dungeon:Daggerfall/Privateer's Hold";
+  const tut = inst({
+    uid: 'tut-1', name: '_TUTOR__', title: 'Tutorial', giver: null, log: [], clocks: {},
+    places: { 'l.00': { interior: hold, site: "Privateer's Hold" }, 'l.01': { location: 'town:Daggerfall/Daggerfall', site: 'Daggerfall' } },
+    messages: [{ id: 1012, text: 'Lesson 1' }],
+  });
+  assert.match(describeQuestStep(tut, { location: hold }).summary, /Privateer’s Hold/);
+  const tutOut = describeQuestStep(tut, { location: 'town:Daggerfall/Gothway Garden' });
+  assert.match(tutOut.summary, /city of Daggerfall/i);
+  assert.equal(tutOut.action?.kind, 'map');
+
+  const bris = inst({
+    uid: 'bris-1', name: '_BRISIEN', title: 'Lady Brisienna', giver: null, log: [], clocks: {},
+    places: { 'l.00': { interior: hold, site: 'PirateerHold1', scope: 'permanent' }, 'l.01': { location: 'town:Daggerfall/Gothway Garden', interior: 'interior:Daggerfall/Gothway Garden/3,2/7', buildingName: 'The Mole and Mug' } },
+    items: { 'i.00': { name: 'letter', held: false, handedOver: false } },
+  });
+  const brisHold = describeQuestStep(bris, { location: hold });
+  assert.match(brisHold.summary, /Escape Privateer’s Hold/);
+  assert.equal(brisHold.destination?.label, "Privateer's Hold", 'permanent site uses clean location name instead of QBN token');
+  assert.match(describeQuestStep(bris, { location: 'town:Daggerfall/Gothway Garden' }).summary, /awaiting Lady Brisienna’s courier/);
+  bris.items['i.00'].held = true;
+  assert.match(describeQuestStep(bris, { location: 'town:Daggerfall/Daggerfall' }).summary, /The Mole and Mug, Gothway Garden/);
+  assert.match(describeQuestStep(bris, { location: 'interior:Daggerfall/Gothway Garden/3,2/7' }).summary, /Speak with Lady Brisienna here/);
+
+  const hunt = inst({
+    uid: 'hunt-1', name: 'A0C00Y10', title: 'Work for Merchant', log: [],
+    places: { 'l.00': { location: 'town:Daggerfall/Gothway Garden', interior: 'interior:Daggerfall/Gothway Garden/0,0/1', buildingName: 'The Red Boar' } },
+    foes: { 'f.00': { kind: 'Giant Rat', count: 2, kills: 1, location: 'town:Daggerfall/Gothway Garden', place: 'l.00' } },
+  });
+  const huntStep = describeQuestStep(hunt, { location: 'town:Daggerfall/Daggerfall' });
+  assert.match(huntStep.summary, /Defeat Giant Rat \(1\/2\) at The Red Boar, Gothway Garden/);
+  assert.equal(huntStep.action?.kind, 'map');
+
+  // selectTrackedQuest prefers pinned > waiting prompt > soonest deadline > first visible.
+  const promptQuest = inst({ uid: 'p1', prompt: { id: 1010, text: 'Ready?' } });
+  assert.equal(selectTrackedQuest([tut, promptQuest, hunt]).uid, 'p1');
+  assert.equal(selectTrackedQuest([tut, promptQuest, hunt], 'hunt-1').uid, 'hunt-1');
+});
+
+test('two-column journal switches selected quest and updates the live HUD Journey overlay', () => {
+  // Attach a minimal #hud container to document so #hud-journey mounts in the test harness.
+  const hud = new El0('div');
+  hud.id = 'hud';
+  document.getElementById = (id) => (id === 'hud' ? hud : null);
+  try {
+    const h = harness();
+    const q1 = inst({ uid: 'q-one', title: 'First Quest', log: [{ step: 0, text: 'First quest log details.' }] });
+    const q2 = inst({ uid: 'q-two', title: 'Second Quest', log: [{ step: 0, text: 'Second quest log details.' }], clocks: {} });
+    h.api._receiveRpg(rpg({ v: 1, active: [q1, q2], done: [] }));
+    h.open();
+    // q1 is selected initially (has deadline)
+    assert.match(h.text(), /First quest log details\./);
+    // Click Second Quest row in sidebar -> detail pane switches to Second Quest
+    const rowBtn = h.root.all((e) => e.tagName === 'BUTTON' && e.getAttribute('data-focus-key') === 'qj-sel-q-two')[0];
+    assert.ok(rowBtn, 'sidebar row button exists for Second Quest');
+    rowBtn.click();
+    assert.match(h.text(), /Second quest log details\./);
+
+    // Track Second Quest on HUD -> overlay updates to Second Quest
+    h.api.journey.setTracked('q-two');
+    const overlay = hud.all((e) => e.className.includes('hud-journey'))[0];
+    assert.ok(overlay, '#hud-journey mounted inside #hud');
+    assert.equal(overlay.hidden, false);
+    assert.match(overlay.textContent, /Second Quest/);
+    assert.match(overlay.textContent, /Second quest log details\./);
+
+    // Collapsing switches overlay into compact pill mode
+    h.api.journey.setCollapsed(true);
+    assert.equal(overlay.dataset.collapsed, 'true');
+    h.api.journey.setCollapsed(false);
+    assert.equal(overlay.dataset.collapsed, 'false');
+  } finally {
+    delete document.getElementById;
+  }
 });

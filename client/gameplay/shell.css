@@ -683,7 +683,8 @@ body[data-hud-edit="true"] #hud-compass,
 body[data-hud-edit="true"] #hud-chat,
 body[data-hud-edit="true"] #hud-quickslots,
 body[data-hud-edit="true"] #hud-conveniences,
-body[data-hud-edit="true"] #hud-minimap {
+body[data-hud-edit="true"] #hud-minimap,
+body[data-hud-edit="true"] #hud-journey {
   outline: 2px dashed var(--accent, #6fb6ff);
   outline-offset: 2px;
   cursor: move;

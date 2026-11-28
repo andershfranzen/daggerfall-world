@@ -1,7 +1,7 @@
-// Quest journal and offers (panel `journal`). The server runs the quests
-// (server/rpg/quests.js); this module only shows offers, questions, the log and quest items,
-// and sends quest.* intents. Quest text arrives from the server, read from the operator's
-// own classic files; nothing is bundled here.
+// Quest journal, offers, and live HUD Journey overlay (panel `journal`, HUD `#hud-journey`).
+// The server runs the quests (server/rpg/quests.js); this module shows offers, questions,
+// active "what's next" objectives, the log and quest items, and sends quest.* intents.
+// Quest text arrives from the server, read from the operator's own classic files; nothing is bundled here.
 //
 // The page always says which state it is in, so "no quests" is never shown for a journal
 // that has not arrived: not in the world / loading / quest service missing / disconnected
@@ -9,6 +9,12 @@
 
 import { dateFromMinutes, formatDate } from './atmosphere/calendar.js';
 import { locationName } from './api.js';
+import {
+  isHiddenBackgroundQuest, questDeadline, personalClockMinutes,
+  describeQuestStep, selectTrackedQuest,
+} from './quests/journey.js';
+
+export { isHiddenBackgroundQuest, questDeadline, describeQuestStep, selectTrackedQuest };
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -26,6 +32,8 @@ const el = (tag, attrs = {}, ...kids) => {
 const RESULT = { success: 'Completed', failed: 'Failed', ended: 'Ended' };
 const MAX_FEED = 6;
 const ROLE_LABEL = { crier: 'Town Crier', noble: 'Noble', fighters: 'Fighters Guild', mages: 'Mages Guild' };
+const TRACKED_KEY_PREFIX = 'dfw.journey.tracked.';
+const COLLAPSED_KEY = 'dfw.journey.collapsed';
 
 /**
  * Which journal state to show for a merged RPG state. Pure; exported for tests.
@@ -57,27 +65,18 @@ export function questGiversHere(state, at = null) {
     .sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
 }
 
-/** True when a quest instance is a silent background script with nothing player-facing to show yet. */
-export function isHiddenBackgroundQuest(inst) {
-  return !!(inst?.background && !inst.log?.length && !inst.prompt);
-}
-
-/** The running deadline (classic minutes) of a quest instance, or null. */
-export function questDeadline(inst) {
-  if (!inst || inst.name === '_TUTOR__' || inst.background) return null;
-  const brisienPreLetter = inst.name === '_BRISIEN' && !inst.items?.['i.00']?.held && !inst.items?.['i.00']?.handedOver;
-  let end = null;
-  for (const [key, c] of Object.entries(inst?.clocks ?? {})) {
-    if (brisienPreLetter && key === 's.00') continue;
-    if (c && c.running && !c.done && Number.isFinite(c.endAt)) end = end === null ? c.endAt : Math.min(end, c.endAt);
-  }
-  return end;
-}
-
 export function install(api) {
+  const storage = (() => { try { return globalThis.localStorage ?? null; } catch { return null; } })();
+  const readCollapsed = () => {
+    try { return storage?.getItem(COLLAPSED_KEY) === '1'; } catch { return false; }
+  };
   const ui = {
     feed: [], promptText: new Map(), pending: [], unread: 0,
-    report: null, busy: false, showReport: false, open: new Set(), owner: null, greetedPrompt: false,
+    report: null, busy: false, showReport: false, open: new Set(),
+    owner: null, greetedPrompt: false,
+    selectedUid: null, trackedUid: null,
+    collapsed: readCollapsed(),
+    overlay: null, lastOverlayRender: 0,
   };
   let container = null;
 
@@ -85,7 +84,39 @@ export function install(api) {
   const current = () => journalState(api.state, { screen: api.screen ?? 'game', connection: connection() });
   const isBlocked = () => (api.screen && api.screen !== 'game')
     || globalThis.document?.getElementById?.('cinematic')?.dataset?.on === 'true';
-  const rerender = () => { if (container?.isConnected) render(container); syncBadge(); };
+  const nowPersonal = () => personalClockMinutes(api.state?.character ?? api.character, api.worldMinutes?.() ?? null);
+  const currentLocation = () => api.location ?? api.state?.character?.location ?? '';
+  const stepFor = (inst) => describeQuestStep(inst, {
+    location: currentLocation(),
+    nowMinutes: nowPersonal(),
+    entities: api.state?.entities ?? [],
+  });
+
+  const loadTracked = (owner) => {
+    if (!owner) return null;
+    try { return storage?.getItem(`${TRACKED_KEY_PREFIX}${owner}`) || null; } catch { return null; }
+  };
+  const setTracked = (uid) => {
+    ui.trackedUid = uid || null;
+    if (ui.owner) {
+      try {
+        if (ui.trackedUid) storage?.setItem(`${TRACKED_KEY_PREFIX}${ui.owner}`, ui.trackedUid);
+        else storage?.removeItem(`${TRACKED_KEY_PREFIX}${ui.owner}`);
+      } catch { /* ignore */ }
+    }
+    rerender();
+  };
+  const setCollapsed = (next) => {
+    ui.collapsed = !!next;
+    try { storage?.setItem(COLLAPSED_KEY, ui.collapsed ? '1' : '0'); } catch { /* ignore */ }
+    renderOverlay();
+  };
+
+  const rerender = () => {
+    if (container?.isConnected) render(container);
+    syncBadge();
+    renderOverlay();
+  };
   const push = (title, text, tone = 'say', uid = null) => {
     if (!text) return;
     ui.feed.unshift({ title, text, tone, uid, at: Date.now() });
@@ -103,9 +134,13 @@ export function install(api) {
     ui.open.clear();
     ui.busy = false;
     ui.greetedPrompt = false;
+    ui.selectedUid = null;
+    ui.trackedUid = null;
     syncBadge();
+    renderOverlay();
   };
-  const show = () => {
+  const show = (selectUid = null) => {
+    if (selectUid) ui.selectedUid = selectUid;
     if (api.panel !== 'journal') api.openPanel('journal');
     else rerender();
   };
@@ -134,6 +169,7 @@ export function install(api) {
     const list = ui.pending.splice(0, ui.pending.length);
     for (const fn of list) fn();
     syncBadge();
+    renderOverlay();
   };
   const act = (verb, args, { refocus = false } = {}) => {
     ui.busy = true;
@@ -152,11 +188,155 @@ export function install(api) {
     else done();
   };
 
+  function runQuickAction(inst, action) {
+    if (!action) return show(inst?.uid);
+    switch (action.kind) {
+      case 'prompt': return show(inst?.uid);
+      case 'map': return api.openPanel('map');
+      case 'use': return act('quest.use', { uid: inst.uid, item: action.item });
+      case 'drop': return act('quest.drop', { uid: inst.uid, item: action.item });
+      case 'take': return act('quest.click', { targetId: action.targetId });
+      default: return show(inst?.uid);
+    }
+  }
+
+  // ---------------------------------------------------------------- HUD Journey overlay
+
+  function ensureOverlay() {
+    const doc = globalThis.document;
+    if (!doc?.getElementById) return null;
+    if (ui.overlay && (ui.overlay.isConnected || ui.overlay.parentNode)) return ui.overlay;
+    const host = doc.getElementById('hud');
+    if (!host) return null;
+    ui.overlay = el('aside', {
+      id: 'hud-journey',
+      class: 'hud-journey',
+      'data-hud-movable': 'journey',
+      'aria-label': 'Active journey tracker',
+      hidden: true,
+    });
+    // Mouse clicks on HUD overlay buttons must not steal keyboard focus so Space keeps attacking.
+    ui.overlay.addEventListener('mousedown', (e) => { if (e.target?.closest?.('button')) e.preventDefault(); });
+    host.append(ui.overlay);
+    return ui.overlay;
+  }
+
+  function syncOverlayPosition(box) {
+    if (!box?.style || box.dataset?.hudMoved === 'true') return;
+    const mm = globalThis.document?.getElementById?.('hud-minimap');
+    if (mm && !mm.hidden && mm.dataset?.corner === 'top-right' && typeof mm.getBoundingClientRect === 'function') {
+      const rect = mm.getBoundingClientRect();
+      if (rect.height > 0) {
+        box.style.top = `${Math.round(rect.bottom + 8)}px`;
+        return;
+      }
+    }
+    box.style.top = '';
+  }
+
+  function renderOverlay() {
+    const box = ensureOverlay();
+    if (!box) return;
+    const js = current();
+    if (api.screen !== 'game' || isBlocked() || js.kind !== 'ready') {
+      box.hidden = true;
+      return;
+    }
+    const visibleActive = js.quests.active.filter((inst) => !isHiddenBackgroundQuest(inst));
+    const tracked = selectTrackedQuest(visibleActive, ui.trackedUid, nowPersonal());
+    const stale = !!js.stale;
+
+    if (!tracked) {
+      const givers = questGiversHere(api.state, api.camera ? { x: api.camera.x, z: api.camera.z } : null);
+      if (!givers.length) {
+        box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      box.dataset.collapsed = String(ui.collapsed);
+      box.dataset.urgency = 'idle';
+      syncOverlayPosition(box);
+      const nearest = givers[0];
+      if (ui.collapsed) {
+        box.replaceChildren(
+          el('button', { type: 'button', class: 'hj-pill', onclick: () => setCollapsed(false), title: 'Expand Journey overlay' },
+            el('span', { class: 'hj-kicker', text: 'Journey' }),
+            el('span', { class: 'hj-pill-text', text: `Work from ${nearest.name}` }),
+            el('span', { class: 'hj-toggle-icon', text: '+' })));
+        return;
+      }
+      box.replaceChildren(
+        el('div', { class: 'hj-head' },
+          el('span', { class: 'hj-kicker', text: 'Journey' }),
+          el('div', { class: 'hj-controls' },
+            el('button', { type: 'button', class: 'hj-icon-btn', title: 'Collapse Journey overlay', 'aria-label': 'Collapse Journey overlay', onclick: () => setCollapsed(true) }, '−'))),
+        el('p', { class: 'hj-step', text: `No active quest. Talk to ${nearest.name}${nearest.distance !== null ? ` (${nearest.distance} m)` : ''} to ask for work.` }),
+        el('div', { class: 'hj-foot' },
+          el('button', { type: 'button', class: 'hj-btn', onclick: () => show() }, 'Journal (J)')));
+      return;
+    }
+
+    const step = stepFor(tracked);
+    const idx = visibleActive.findIndex((q) => q.uid === tracked.uid);
+    const cycle = (delta) => {
+      if (visibleActive.length < 2) return;
+      const next = visibleActive[(idx + delta + visibleActive.length) % visibleActive.length];
+      if (next) setTracked(next.uid);
+    };
+
+    box.hidden = false;
+    box.dataset.collapsed = String(ui.collapsed);
+    box.dataset.urgency = step.urgency;
+    syncOverlayPosition(box);
+
+    if (ui.collapsed) {
+      box.replaceChildren(
+        el('button', { type: 'button', class: 'hj-pill', onclick: () => setCollapsed(false), title: 'Expand Journey overlay' },
+          el('span', { class: 'hj-kicker', text: tracked.title }),
+          el('span', { class: 'hj-pill-text', text: step.summary }),
+          step.dueText ? el('span', { class: 'hj-due', text: step.dueText }) : null,
+          el('span', { class: 'hj-toggle-icon', text: '+' })));
+      return;
+    }
+
+    const actionLabel = step.action ? step.action.label : 'Journal (J)';
+    box.replaceChildren(
+      el('div', { class: 'hj-head' },
+        el('span', { class: 'hj-kicker', text: visibleActive.length > 1 ? `Journey · ${idx + 1}/${visibleActive.length}` : 'Journey' }),
+        el('div', { class: 'hj-controls' },
+          visibleActive.length > 1 ? el('button', { type: 'button', class: 'hj-icon-btn', title: 'Previous quest', 'aria-label': 'Previous quest', onclick: () => cycle(-1) }, '◂') : null,
+          visibleActive.length > 1 ? el('button', { type: 'button', class: 'hj-icon-btn', title: 'Next quest', 'aria-label': 'Next quest', onclick: () => cycle(1) }, '▸') : null,
+          el('button', { type: 'button', class: 'hj-icon-btn', title: 'Collapse Journey overlay', 'aria-label': 'Collapse Journey overlay', onclick: () => setCollapsed(true) }, '−'))),
+      el('div', { class: 'hj-title-row' },
+        el('button', { type: 'button', class: 'hj-title-btn', onclick: () => show(tracked.uid), title: 'Open in Journal (J)' }, tracked.title),
+        step.dueText ? el('span', { class: `hj-due${step.urgency === 'urgent' ? ' is-urgent' : ''}`, text: step.dueText }) : null),
+      el('p', { class: 'hj-step', text: step.summary }),
+      step.destination ? el('p', { class: `hj-dest${step.destination.here ? ' is-here' : ''}` },
+        el('span', { class: 'hj-dest-tag', text: step.destination.here ? 'Here' : 'Where' }),
+        el('span', { text: step.destination.label })) : null,
+      el('div', { class: 'hj-foot' },
+        el('button', {
+          type: 'button',
+          class: `hj-btn${step.urgency === 'prompt' || step.urgency === 'ready' ? ' is-primary' : ''}`,
+          disabled: ui.busy || stale,
+          onclick: () => runQuickAction(tracked, step.action),
+        }, actionLabel),
+        step.action && step.action.kind !== 'prompt'
+          ? el('button', { type: 'button', class: 'hj-btn', onclick: () => show(tracked.uid) }, 'Journal (J)')
+          : null));
+  }
+
+  // ---------------------------------------------------------------- subscriptions
+
   api.on('state', (s) => {
     const owner = s?.selfId != null ? `${api.account?.id ?? ''}:${s.selfId}` : null;
     if (!s || (owner && ui.owner && owner !== ui.owner)) resetSession();
-    if (owner) ui.owner = owner;
-    else if (!s) ui.owner = null;
+    if (owner && owner !== ui.owner) {
+      ui.owner = owner;
+      ui.trackedUid = loadTracked(owner);
+    } else if (!s) {
+      ui.owner = null;
+    }
     const active = Array.isArray(s?.character?.quests?.active) ? s.character.quests.active : [];
     for (const uid of [...ui.promptText.keys()]) {
       const inst = active.find((i) => i.uid === uid);
@@ -168,7 +348,7 @@ export function install(api) {
       if (waiting && api.panel !== 'journal') {
         deliverOrQueue(() => {
           if (api.panel !== 'journal' && current().quests?.active?.some((i) => i.uid === waiting.uid && i.prompt)) {
-            api.message(`${waiting.title}: question waiting — press J to open Journal.`, { kind: 'quest', ttl: 9000, onclick: show });
+            api.message(`${waiting.title}: question waiting — press J to open Journal.`, { kind: 'quest', ttl: 9000, onclick: () => show(waiting.uid) });
           }
         });
       }
@@ -177,8 +357,17 @@ export function install(api) {
   });
   api.on('account', () => { resetSession(); ui.owner = null; rerender(); });
   api.on('connection', rerender);
-  api.on('screen', () => { flushPending(); syncBadge(); });
-  api.on('cinematicEnd', () => { flushPending(); syncBadge(); });
+  api.on('location', renderOverlay);
+  api.on('panel', () => { syncBadge(); renderOverlay(); });
+  api.on('screen', () => { flushPending(); syncBadge(); renderOverlay(); });
+  api.on('cinematicEnd', () => { flushPending(); syncBadge(); renderOverlay(); });
+  api.on('frame', () => {
+    const now = Date.now();
+    if (now - ui.lastOverlayRender > 1000) {
+      ui.lastOverlayRender = now;
+      if (api.screen === 'game' && !api.modalOpen) renderOverlay();
+    }
+  });
   api.on('event', (ev) => {
     if (!ev || typeof ev.kind !== 'string' || !ev.kind.startsWith('quest')) return;
     // The journal announces quest events itself (a short toast; full text in the page), so
@@ -186,18 +375,14 @@ export function install(api) {
     ev.silent = true;
     switch (ev.kind) {
       case 'questOffer':
-        // A conversation page that shows the offer itself (Accept/Refuse in the dialogue) keeps
-        // the player there; otherwise the journal opens on the offer. Either way the offer is
-        // also in the journal, from the authoritative snapshot, until answered.
-        // `ev.talkHandled`: the in-chat conversation (npcs.js) is showing it with Accept/Refuse.
         if (ev.talkHandled || (api.panel === 'dialogue' && api.getPanel('dialogue')?.handlesQuestOffers)) rerender();
-        else deliverOrQueue(show, { priority: true });
+        else deliverOrQueue(() => show(), { priority: true });
         break;
       case 'questAccepted':
         push(ev.title, ev.text, 'accept', ev.uid ?? null);
         if (!ev.talkHandled && !ev.background) {
           deliverOrQueue(() => {
-            if (api.panel !== 'journal') api.message(`Journal: ${ev.title} added.`, { kind: 'quest', onclick: show });
+            if (api.panel !== 'journal') api.message(`Journal: ${ev.title} added.`, { kind: 'quest', onclick: () => show(ev.uid) });
           });
         }
         rerender();
@@ -214,7 +399,7 @@ export function install(api) {
           const long = String(ev.text ?? '').trim().length > 120;
           deliverOrQueue(() => {
             if (ev.uid && api.panel === 'journal') return;
-            api.message(line, { kind: 'quest', ttl: long ? 9500 : 5500, onclick: show });
+            api.message(line, { kind: 'quest', ttl: long ? 9500 : 5500, onclick: () => show(ev.uid) });
           });
         }
         rerender();
@@ -223,12 +408,12 @@ export function install(api) {
       case 'questPrompt':
         if (ev.uid && ev.text) ui.promptText.set(ev.uid, ev.text);
         if (ev.talkHandled) rerender();
-        else deliverOrQueue(show, { priority: true });
+        else deliverOrQueue(() => show(ev.uid), { priority: true });
         break;
       case 'questLog':
         if (api.panel !== 'journal' || isBlocked()) ui.unread += 1;
         deliverOrQueue(() => {
-          if (api.panel !== 'journal') api.message(`Journal updated: ${ev.title}`, { kind: 'quest', onclick: show });
+          if (api.panel !== 'journal') api.message(`Journal updated: ${ev.title}`, { kind: 'quest', onclick: () => show(ev.uid) });
         });
         rerender();
         break;
@@ -241,8 +426,6 @@ export function install(api) {
         rerender();
         break;
       case 'questSound':
-        // Classic `play sound` (DAGGER.SND index ev.sound) or `play song` (ev.song): audio only, no journal entry
-        // or toast. The audio module owns playback.
         break;
       case 'questCatalog':
         ui.report = ev.report;
@@ -254,7 +437,8 @@ export function install(api) {
     }
   });
 
-  // Quest objects lying in the world (kind questItem) are picked up from here.
+  // ---------------------------------------------------------------- Journal panel UI
+
   const nearbyItems = () => (api.state?.entities ?? []).filter((e) => e.kind === 'questItem');
   const dateText = (m) => (Number.isFinite(m) ? formatDate(dateFromMinutes(m)) : '');
 
@@ -277,7 +461,35 @@ export function install(api) {
         el('button', { type: 'button', class: 'btn', 'data-focus-key': `qj-no-${inst.uid}`, disabled: ui.busy || stale, onclick: () => act('quest.answer', { uid: inst.uid, yes: false }, { refocus: true }) }, 'No')));
   }
 
-  function questEntry(inst, stale) {
+  function questRow(inst, { selected, tracked }) {
+    const step = stepFor(inst);
+    const chipText = inst.prompt ? 'Question' : inst.success ? 'Rewarded' : (step.dueText || 'Active');
+    const chipClass = inst.prompt ? 'qj-chip qj-chip-prompt' : inst.success ? 'qj-chip qj-chip-good' : (step.urgency === 'urgent' ? 'qj-chip qj-chip-warn' : 'qj-chip');
+    return el('li', { class: `qj-row${selected ? ' is-selected' : ''}${tracked ? ' is-tracked' : ''}`, 'data-quest': inst.uid },
+      el('button', {
+        type: 'button',
+        class: 'qj-row-select',
+        'aria-current': selected ? 'true' : null,
+        'data-focus-key': `qj-sel-${inst.uid}`,
+        onclick: () => { ui.selectedUid = inst.uid; rerender(); },
+      },
+        el('div', { class: 'qj-row-head' },
+          el('strong', { class: 'qj-row-title', text: inst.title }),
+          el('span', { class: chipClass, text: chipText })),
+        el('p', { class: 'qj-row-next', text: step.summary })),
+      el('button', {
+        type: 'button',
+        class: `qj-track-btn${tracked ? ' is-tracked' : ''}`,
+        title: tracked ? 'Tracked on HUD Journey overlay' : 'Track on HUD Journey overlay',
+        'aria-label': tracked ? `Tracking ${inst.title}` : `Track ${inst.title} on HUD`,
+        'aria-pressed': String(tracked),
+        'data-focus-key': `qj-track-${inst.uid}`,
+        onclick: () => setTracked(inst.uid),
+      }, tracked ? '★' : '☆'));
+  }
+
+  function questDetail(inst, { tracked, stale }) {
+    const step = stepFor(inst);
     const held = Object.entries(inst.items ?? {}).filter(([, it]) => it.held);
     const status = inst.unavailable ? 'Script unavailable on this server' : inst.success ? 'Rewarded' : 'In progress';
     const expanded = ui.open.has(inst.uid);
@@ -300,15 +512,34 @@ export function install(api) {
     } else {
       body = el('p', { class: 'qj-meta', text: 'No journal entry yet.' });
     }
-    return el('li', { class: 'qj-quest', 'data-quest': inst.uid },
+    return el('article', { class: 'qj-detail-card', 'data-quest-detail': inst.uid },
       el('div', { class: 'qj-quest-head' },
-        el('strong', { class: 'qj-quest-title', text: inst.title }),
-        el('span', { class: `qj-chip${inst.success ? ' qj-chip-good' : ''}`, text: status })),
+        el('h4', { class: 'qj-detail-title', text: inst.title }),
+        el('div', { class: 'qj-head-actions' },
+          el('button', {
+            type: 'button',
+            class: `btn btn-small${tracked ? ' btn-primary' : ''}`,
+            'aria-pressed': String(tracked),
+            'data-focus-key': `qj-detail-track-${inst.uid}`,
+            onclick: () => setTracked(inst.uid),
+          }, tracked ? '★ Tracked on HUD' : '☆ Track on HUD'),
+          el('span', { class: `qj-chip${inst.success ? ' qj-chip-good' : ''}`, text: status }))),
       giver ? el('p', { class: 'qj-meta', text: giver }) : null,
       Number.isFinite(inst.acceptedAt) || due !== null ? el('p', { class: 'qj-meta' },
         Number.isFinite(inst.acceptedAt) ? `Accepted ${dateText(inst.acceptedAt)}` : null,
         Number.isFinite(inst.acceptedAt) && due !== null ? ' · ' : null,
-        due !== null ? el('span', { class: 'qj-due', text: `Due by ${dateText(due)}` }) : null) : null,
+        due !== null ? el('span', { class: 'qj-due', text: `Due by ${dateText(due)}${step.dueText ? ` (${step.dueText})` : ''}` }) : null) : null,
+      // Highlighted "What's Next" objective banner
+      el('section', { class: `qj-next-box is-${step.urgency}`, 'aria-label': 'Next step' },
+        el('div', { class: 'qj-next-top' },
+          el('span', { class: 'qj-kicker', text: 'Next step' }),
+          step.destination ? el('span', { class: `qj-dest-pill${step.destination.here ? ' is-here' : ''}`, text: step.destination.here ? `Here · ${step.destination.label}` : step.destination.label }) : null),
+        el('p', { class: 'qj-next-text', text: step.summary }),
+        step.action && step.action.kind !== 'prompt' ? el('div', { class: 'qj-buttons' },
+          el('button', {
+            type: 'button', class: 'btn btn-small', disabled: ui.busy || stale,
+            onclick: () => runQuickAction(inst, step.action),
+          }, step.action.label)) : null),
       // Classic escort faces (`add _P_ face`): people travelling with the player for this quest.
       inst.faces?.length ? el('p', { class: 'qj-meta qj-faces', text: `Travelling with you: ${inst.faces.map((f) => f.name).join(', ')}` }) : null,
       body,
@@ -399,6 +630,10 @@ export function install(api) {
     const q = js.quests;
     const stale = !!js.stale;
     const visibleActive = q.active.filter((inst) => !isHiddenBackgroundQuest(inst));
+    const tracked = selectTrackedQuest(visibleActive, ui.trackedUid, nowPersonal());
+    let selected = visibleActive.find((i) => i.uid === ui.selectedUid) ?? tracked ?? visibleActive[0] ?? null;
+    if (selected) ui.selectedUid = selected.uid;
+
     if (q.offer) kids.push(offerBox(q.offer, stale));
     for (const inst of visibleActive) {
       if (inst.prompt) {
@@ -408,8 +643,8 @@ export function install(api) {
     // Only show ephemeral feed messages that are not already persisted inside an active quest card.
     const persistedTexts = new Set();
     for (const inst of visibleActive) {
-      if (!inst.log?.length && Array.isArray(inst.messages) && inst.messages.length) {
-        persistedTexts.add(`${inst.uid}:${inst.messages[inst.messages.length - 1].text}`);
+      if (Array.isArray(inst.messages) && inst.messages.length) {
+        for (const m of inst.messages) persistedTexts.add(`${inst.uid}:${m.text}`);
       }
     }
     const extraFeed = ui.feed.filter((f) => !(f.uid && persistedTexts.has(`${f.uid}:${f.text}`)));
@@ -427,17 +662,34 @@ export function install(api) {
           type: 'button', class: 'btn btn-small', 'data-focus-key': `qj-take-${e.id}`, disabled: ui.busy || stale, onclick: () => act('quest.click', { targetId: e.id }),
         }, `Take ${e.name}`)))));
     }
-    kids.push(el('h4', { class: 'qj-h4', text: `Current work${visibleActive.length ? ` (${visibleActive.length})` : ''}` }));
-    kids.push(visibleActive.length ? el('ul', { class: 'qj-list' }, visibleActive.map((inst) => questEntry(inst, stale))) : (q.offer ? el('p', { class: 'menu-empty', text: 'None yet — accept the offer above to add it.' }) : emptyBox()));
-    if (q.done.length) {
-      kids.push(el('h4', { class: 'qj-h4', text: `Finished (${q.done.length})` }));
-      kids.push(el('ul', { class: 'qj-list qj-done' }, q.done.slice(0, 12).map((d) => el('li', { class: 'qj-quest', 'data-quest': d.uid },
+
+    const doneSection = q.done.length ? [
+      el('h4', { class: 'qj-h4', text: `Finished (${q.done.length})` }),
+      el('ul', { class: 'qj-list qj-done' }, q.done.slice(0, 12).map((d) => el('li', { class: 'qj-quest', 'data-quest': d.uid },
         el('div', { class: 'qj-quest-head' },
           el('strong', { class: 'qj-quest-title', text: d.title }),
           el('span', { class: `qj-chip qj-chip-${d.result}`, text: RESULT[d.result] ?? d.result })),
         d.giver || Number.isFinite(d.endedAt) ? el('p', { class: 'qj-meta', text: [typeof d.giver === 'string' ? `From ${d.giver}` : null, Number.isFinite(d.endedAt) ? `${RESULT[d.result] ?? 'Ended'} ${dateText(d.endedAt)}` : null].filter(Boolean).join(' · ') }) : null,
-        d.log?.length ? el('p', { class: 'qj-text qj-dim', text: reflow(typeof d.log.at(-1) === 'string' ? d.log.at(-1) : d.log.at(-1)?.text ?? '') }) : null))));
+        d.log?.length ? el('p', { class: 'qj-text qj-dim', text: reflow(typeof d.log.at(-1) === 'string' ? d.log.at(-1) : d.log.at(-1)?.text ?? '') }) : null))),
+    ] : [];
+
+    if (visibleActive.length) {
+      const sidebar = el('div', { class: 'qj-sidebar' },
+        el('h4', { class: 'qj-h4', text: `Current work (${visibleActive.length})` }),
+        el('ul', { class: 'qj-list qj-nav-list' }, visibleActive.map((inst) => questRow(inst, {
+          selected: selected?.uid === inst.uid,
+          tracked: tracked?.uid === inst.uid,
+        }))),
+        ...doneSection);
+      const detail = el('div', { class: 'qj-detail' },
+        selected ? questDetail(selected, { tracked: tracked?.uid === selected.uid, stale }) : null);
+      kids.push(el('div', { class: 'qj-split' }, sidebar, detail));
+    } else {
+      kids.push(el('h4', { class: 'qj-h4', text: 'Current work' }));
+      kids.push(q.offer ? el('p', { class: 'menu-empty', text: 'None yet — accept the offer above to add it.' }) : emptyBox());
+      kids.push(...doneSection);
     }
+
     if (ui.showReport && ui.report) kids.push(reportBox(ui.report));
     kids.push(el('p', { class: 'qj-foot' },
       el('button', { type: 'button', class: 'btn btn-small', 'data-focus-key': 'qj-catalog', disabled: stale, onclick: () => api.act('quest.catalog', {}) }, 'Quest support report')));
@@ -446,6 +698,12 @@ export function install(api) {
   }
 
   api.registerPanel('journal', 'Journal', (root) => render(root));
+  api.journey = {
+    getTrackedUid: () => ui.trackedUid,
+    setTracked,
+    setCollapsed,
+    isCollapsed: () => ui.collapsed,
+  };
 }
 
 function formatToastLine(text) {
