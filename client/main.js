@@ -5,6 +5,7 @@
 import { Identity, cleanDisplayName, nameProblem } from './lib/identity.js';
 import { selectArena2, readDroppedEntries } from './lib/files.js';
 import { discoverInstalledArena2, isLoopbackPage } from './lib/local-assets.js';
+import { desktopBridge, discoverDesktopArena2, chooseDesktopArena2 } from './lib/desktop-bridge.js';
 import { createArena2Store, folderPermission, readDirectoryHandle } from './lib/arena2-store.js';
 import { Connection, CLOSE, describeClose, defaultUrl } from './lib/net.js';
 import { Predictor, SnapshotBuffer, InputSender, wrapAngle, clamp } from './lib/motion.js';
@@ -642,8 +643,12 @@ function describeData(sel) {
   }
   const where = sel.source === 'cache' ? 'the copy saved in this browser' : sel.dir ? `“${sel.dir}”` : 'the selected folder';
   ui.drop.dataset.source = sel.source || 'folder';
-  ui.cacheField.hidden = sel.source === 'installed'; // the server's own files are never copied
-  if (sel.source === 'installed' && !sel.missing.length) {
+  // The server's own files, and the desktop app's remembered folder, are never copied.
+  ui.cacheField.hidden = sel.source === 'installed' || sel.source === 'desktop';
+  if (sel.source === 'desktop' && !sel.missing.length) {
+    ui.drop.dataset.state = 'ready';
+    ui.dataStatus.textContent = `Game files ready — ${sel.files.length} files from the ARENA2 folder saved in the desktop app.`;
+  } else if (sel.source === 'installed' && !sel.missing.length) {
     ui.drop.dataset.state = 'ready';
     ui.dataStatus.textContent = `Installed game files ready — ${sel.files.length} files from ARENA2 on this computer.`;
   } else if (sel.missing.length) {
@@ -709,6 +714,34 @@ async function discoverInstalledData() {
   acceptData(found.files, 'installed');
 }
 
+// Desktop app only (lib/desktop-bridge.js): the ARENA2 folder the app remembers is read through
+// its native bridge, so the world is ready on launch. Browsers have no bridge and skip this.
+const desktop = desktopBridge();
+
+async function discoverDesktopData() {
+  if (!desktop) return;
+  const seq = ++dataSeq;
+  discoveringData = true;
+  refreshLanding();
+  const found = await discoverDesktopArena2({ bridge: desktop });
+  discoveringData = false;
+  refreshLanding();
+  if (seq !== dataSeq || S.data || !found) return;
+  acceptData(found.files, 'desktop');
+}
+
+async function pickDesktopFolder() {
+  const seq = ++dataSeq;
+  const res = await chooseDesktopArena2({ bridge: desktop });
+  if (res.canceled || seq !== dataSeq) return;
+  if (res.problem) {
+    ui.drop.dataset.state = 'error';
+    ui.dataStatus.textContent = res.problem;
+    return;
+  }
+  acceptData(res.files, 'desktop');
+}
+
 // ------------------------------------------------ saved folder and local copy (lib/arena2-store.js)
 // Both live only in this browser (IndexedDB / origin private file system); nothing is uploaded.
 
@@ -743,7 +776,7 @@ async function stopCaching() {
 /** Copy the current selection into this browser when the player opted in. */
 function cacheSelection() {
   const sel = S.data;
-  if (!ui.cacheBox.checked || !sel || sel.problem || sel.source === 'installed' || sel.source === 'cache') return;
+  if (!ui.cacheBox.checked || !sel || sel.problem || sel.source === 'installed' || sel.source === 'desktop' || sel.source === 'cache') return;
   caching?.abort();
   const ctl = (caching = new AbortController());
   const prev = cacheRun;
@@ -809,6 +842,7 @@ async function useHandle(handle) {
 
 /** Folder picker: a saved-able directory handle on Chromium, <input webkitdirectory> elsewhere. */
 async function pickFolder() {
+  if (desktop) return pickDesktopFolder();
   if (!canPickDir) return ui.dataInput.click();
   let handle;
   try {
@@ -2376,7 +2410,7 @@ setConn('idle');
 requestAnimationFrame(frame);
 loadAccounts();
 loadWhatsNew();
-discoverInstalledData().then(restoreSavedData);
+discoverDesktopData().then(discoverInstalledData).then(restoreSavedData);
 
 // Gameplay features (client/gameplay/features.js manifest). Failures are isolated per feature.
 featuresReady = (async () => {

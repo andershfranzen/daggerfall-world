@@ -1,0 +1,101 @@
+name: Desktop client
+
+# Builds, tests and packages the desktop client (desktop/) for Windows, macOS and Linux.
+# Packages are kept as workflow artifacts; nothing is published or signed here.
+
+on:
+  push:
+    branches: [main]
+    tags: ["desktop-v*"]
+    paths:
+      - "desktop/**"
+      - "client/lib/desktop-bridge.js"
+      - "client/lib/local-assets.js"
+      - "test/desktop-*.test.mjs"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "client/lib/desktop-bridge.js"
+      - "client/lib/local-assets.js"
+      - "test/desktop-*.test.mjs"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: Linux
+            dist: dist:linux
+          - os: windows-latest
+            name: Windows
+            dist: dist:win
+          - os: macos-latest
+            name: macOS
+            dist: dist:mac
+    env:
+      # Unsigned builds: never look for, or use, a signing identity on the runner.
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Install virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+
+      # The end-to-end test starts the real game server on a random port as its fixture.
+      - name: Install server dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Run desktop tests
+        working-directory: desktop
+        run: npm test
+
+      - name: Package
+        working-directory: desktop
+        run: npm run ${{ matrix.dist }}
+
+      - name: Upload packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: daggerfall-world-desktop-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+            desktop/dist/*.tar.gz

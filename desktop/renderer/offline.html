@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daggerfall World — cannot connect</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body data-page="offline">
+  <main class="shell narrow">
+    <header class="brand">
+      <img src="icon.png" width="56" height="56" alt="">
+      <div>
+        <h1>Cannot reach the server</h1>
+        <p class="sub mono" id="server"></p>
+      </div>
+    </header>
+    <section class="panel">
+      <p id="explain">The game server did not answer. Check your internet connection, or choose a different server.</p>
+      <p id="reason" class="note fine mono"></p>
+      <div class="row">
+        <button id="retry" type="button" class="btn btn-primary">Retry</button>
+        <button id="switch" type="button" class="btn">Switch server…</button>
+        <button id="quit" type="button" class="link">Quit</button>
+      </div>
+      <p id="auto" class="note fine" aria-live="polite"></p>
+    </section>
+  </main>
+  <script src="offline.js"></script>
+</body>
+</html>

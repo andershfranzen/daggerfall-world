@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daggerfall World</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body data-page="launcher">
+  <main class="shell">
+    <header class="brand">
+      <img src="icon.png" width="56" height="56" alt="">
+      <div>
+        <h1>Daggerfall World</h1>
+        <p class="sub">Desktop client <span id="version"></span></p>
+      </div>
+    </header>
+
+    <section class="panel" aria-labelledby="server-title">
+      <h2 id="server-title">Server</h2>
+      <div class="choices" role="radiogroup" aria-labelledby="server-title">
+        <label class="choice">
+          <input type="radio" name="server" value="official">
+          <span class="choice-body"><strong>Official</strong><span id="official-origin" class="mono"></span></span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="server" value="local">
+          <span class="choice-body"><strong>Local</strong><span id="local-origin" class="mono"></span></span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="server" value="custom">
+          <span class="choice-body"><strong>Custom</strong><span class="mono">your own server</span></span>
+        </label>
+      </div>
+      <div id="custom-row" class="row" hidden>
+        <input id="custom-url" type="text" inputmode="url" spellcheck="false" autocomplete="off"
+               placeholder="https://example.com" aria-label="Custom server address" maxlength="2048">
+        <button id="custom-save" type="button" class="btn">Use this server</button>
+      </div>
+      <p id="server-note" class="note" aria-live="polite"></p>
+    </section>
+
+    <section class="panel" aria-labelledby="data-title">
+      <h2 id="data-title">Game data</h2>
+      <p id="arena2-status" class="status" data-state="empty" aria-live="polite">Looking for your ARENA2 folder…</p>
+      <p id="arena2-path" class="mono path" hidden></p>
+      <div class="row">
+        <button id="arena2-choose" type="button" class="btn">Choose ARENA2 folder…</button>
+        <button id="arena2-detect" type="button" class="btn">Find my install</button>
+        <button id="arena2-forget" type="button" class="link" hidden>Forget this folder</button>
+      </div>
+      <ul id="arena2-found" class="found" hidden></ul>
+      <p class="note fine">
+        Daggerfall World needs the ARENA2 folder from your own copy of Daggerfall. It is read from
+        this computer while you play. Nothing is uploaded or copied.
+      </p>
+    </section>
+
+    <section class="panel" aria-labelledby="options-title">
+      <h2 id="options-title">Display</h2>
+      <label class="check"><input id="opt-startFullscreen" type="checkbox"> Start in fullscreen <kbd id="fs-key">F11</kbd></label>
+      <label class="check"><input id="opt-hardwareAcceleration" type="checkbox"> Hardware acceleration <span class="fine">(applies after restart)</span></label>
+      <label class="check"><input id="opt-showLauncherOnStart" type="checkbox"> Show this launcher every time the app starts</label>
+    </section>
+
+    <footer class="actions">
+      <button id="play" type="button" class="btn btn-primary">Play</button>
+      <p id="play-note" class="note" aria-live="polite"></p>
+      <p class="note fine keys"><kbd id="launcher-key">Ctrl+,</kbd> returns here while playing</p>
+    </footer>
+  </main>
+  <script src="launcher.js"></script>
+</body>
+</html>
