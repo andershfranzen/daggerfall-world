@@ -10,11 +10,30 @@
 <body data-page="launcher">
   <main class="shell">
     <header class="brand">
-      <div>
+      <div class="brand-title">
         <h1>Daggerfall World</h1>
         <p class="sub">Desktop client <span id="version"></span></p>
       </div>
+      <div class="brand-update">
+        <span id="update-pill" class="update-pill" data-state="idle" hidden></span>
+        <button id="update-check" type="button" class="btn btn-compact">Check for updates</button>
+      </div>
     </header>
+
+    <section id="update-banner" class="panel update-banner" data-state="idle" hidden aria-live="polite" aria-labelledby="update-title">
+      <div class="update-head">
+        <span id="update-badge" class="update-badge">Update available</span>
+        <strong id="update-title" class="update-title"></strong>
+        <button id="update-dismiss" type="button" class="link update-dismiss">Dismiss</button>
+      </div>
+      <p id="update-detail" class="note update-detail"></p>
+      <p id="update-sha" class="mono sha-line" hidden></p>
+      <div id="update-actions" class="row update-actions">
+        <button id="update-download" type="button" class="btn btn-primary btn-compact">Download update</button>
+        <button id="update-release" type="button" class="btn btn-compact">Release page</button>
+        <button id="update-checksums" type="button" class="link" hidden>SHA256SUMS.txt</button>
+      </div>
+    </section>
 
     <section class="panel" aria-labelledby="server-title">
       <h2 id="server-title">Server</h2>
@@ -61,6 +80,7 @@
       <label class="check"><input id="opt-startFullscreen" type="checkbox"> Start in fullscreen <kbd id="fs-key">F11</kbd></label>
       <label class="check"><input id="opt-hardwareAcceleration" type="checkbox"> Hardware acceleration <span class="fine">(applies after restart)</span></label>
       <label class="check"><input id="opt-showLauncherOnStart" type="checkbox"> Show this launcher every time the app starts</label>
+      <label class="check"><input id="opt-autoCheckUpdates" type="checkbox"> Check for updates when launcher opens</label>
     </section>
 
     <footer class="actions">

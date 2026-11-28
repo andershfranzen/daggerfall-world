@@ -164,6 +164,8 @@ test('preload: channels are fixed and arguments are coerced to primitives', asyn
   await exposed.dfwLauncher.setOption('startFullscreen', true);
   await exposed.dfwLauncher.useArena2({ path: '/etc' });
   await exposed.dfwLauncher.openExternal(42);
+  await exposed.dfwLauncher.checkUpdate('ignored');
+  await exposed.dfwLauncher.openUpdate({ href: 'https://evil.test' });
   assert.deepEqual(calls, [
     ['dfw:arena2:read', 'MAPS.BSA', 4, 8],
     ['dfw:arena2:read', '', -1, -1],
@@ -175,6 +177,8 @@ test('preload: channels are fixed and arguments are coerced to primitives', asyn
     ['dfw:launcher:set-option', 'startFullscreen', true],
     ['dfw:launcher:use-arena2', ''],
     ['dfw:launcher:open-external', ''],
+    ['dfw:launcher:check-update'],
+    ['dfw:launcher:open-update', ''],
   ]);
   assert.ok(calls.every(([channel]) => /^dfw:(arena2|shell|launcher):[a-z0-9-]+$/.test(channel)));
 });
@@ -215,12 +219,13 @@ test('navigation, popups, webviews, permissions and the single-instance lock are
 });
 
 test('nothing is logged: no cookies, tokens or paths reach the console', () => {
-  for (const rel of ['src/main.js', 'src/preload.cjs', 'src/arena2.js', 'src/config.js', 'src/servers.js', 'src/policy.js']) {
+  for (const rel of ['src/main.js', 'src/preload.cjs', 'src/arena2.js', 'src/config.js', 'src/servers.js', 'src/policy.js', 'src/updater.js']) {
     assert.doesNotMatch(read(rel), /console\.(log|info|warn|error|debug)/, rel);
   }
-  // The test-only folder and link stubs are honoured by unpackaged runs only.
+  // The test-only folder, link and update-feed stubs are honoured by unpackaged runs only.
   assert.match(MAIN, /const stub = isDev \? process\.env\.DFW_DESKTOP_TEST_PICK : ''/);
   assert.match(MAIN, /if \(isDev && process\.env\.DFW_DESKTOP_TEST_EXTERNAL\)/);
+  assert.match(MAIN, /const testUpdateUrl = isDev \? process\.env\.DFW_DESKTOP_TEST_UPDATE_URL : ''/);
 });
 
 test('bundled pages carry a strict content security policy and no inline code', () => {
