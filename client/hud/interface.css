@@ -1457,6 +1457,122 @@ body[data-classic-compass="true"] #hud-compass.has-classic-compass::after { bord
 }
 body[data-classic-compass="true"] .has-classic-compass .compass-detection-marker { transform: translate(-50%, -55%); }
 
+/* Live quest waypoint & external compass markers (client/hud/waypoints.js). */
+.compass-waypoints {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.cw-marker {
+  --cw-color: #f3ca5a;
+  --cw-hi: #fff3c4;
+  --cw-border: rgba(243, 202, 90, 0.78);
+  position: absolute;
+  top: 2px;
+  left: clamp(1.1rem, var(--cw-offset, 50%), calc(100% - 1.1rem));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 0.5rem);
+  white-space: nowrap;
+  z-index: 2;
+}
+.cw-marker.cw-quest { z-index: 3; }
+.cw-marker[data-clamped="true"][data-side="left"] {
+  left: 3px;
+  right: auto;
+  transform: none;
+}
+.cw-marker[data-clamped="true"][data-side="right"] {
+  left: auto;
+  right: 3px;
+  transform: none;
+}
+.cw-marker[data-mode="hint"] {
+  left: 50%;
+  transform: translateX(-50%);
+}
+.cw-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px 1px 4px;
+  background: rgba(14, 15, 19, 0.9);
+  border: 1px solid var(--cw-border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 243, 196, 0.14);
+}
+.cw-diamond {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, var(--cw-hi) 0%, var(--cw-color) 58%, #9b731d 100%);
+  border: 1px solid #161004;
+  box-shadow: 0 0 4px rgba(243, 202, 90, 0.65);
+}
+.cw-dist {
+  font: 600 0.64rem/1.15 var(--font-mono);
+  letter-spacing: 0.02em;
+  color: #f8e4a8;
+  text-shadow: 1px 1px 0 #000;
+  font-variant-numeric: tabular-nums;
+  max-width: 7.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cw-chevron {
+  font: 700 0.78rem/1 var(--font-ui);
+  color: var(--cw-color);
+  text-shadow: 1px 1px 0 #000;
+  animation: cw-edge-pulse 1.3s ease-in-out infinite;
+}
+@keyframes cw-edge-pulse {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.45; }
+}
+/* External dfw:compass-markers kinds (e.g. Co-op Pings). */
+.cw-marker[data-kind="rally"] { --cw-color: #f3ca5a; --cw-hi: #fff3c4; --cw-border: rgba(243, 202, 90, 0.78); }
+.cw-marker[data-kind="enemy"] { --cw-color: #e66868; --cw-hi: #ffc9c9; --cw-border: rgba(230, 104, 104, 0.82); }
+.cw-marker[data-kind="enemy"] .cw-dist { color: #ffd4d4; }
+.cw-marker[data-kind="door"] { --cw-color: #66d9a8; --cw-hi: #c8f7e4; --cw-border: rgba(102, 217, 168, 0.78); }
+.cw-marker[data-kind="door"] .cw-dist { color: #cef5e4; }
+.cw-marker[data-kind="loot"] { --cw-color: #f0a852; --cw-hi: #ffe3b8; --cw-border: rgba(240, 168, 82, 0.8); }
+.cw-marker[data-kind="loot"] .cw-dist { color: #ffe4bc; }
+body[data-classic-compass="true"] .has-classic-compass .cw-marker { top: -11px; }
+
+/* Quest waypoint accents shared with Journey overlay and Automap legend. */
+.hj-waypoint-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 1px 5px;
+  font: 600 0.66rem/1.15 var(--font-mono);
+  color: #f8e4a8;
+  background: rgba(20, 17, 10, 0.85);
+  border: 1px solid rgba(243, 202, 90, 0.65);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hj-waypoint-badge::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  transform: rotate(45deg);
+  background: #f3ca5a;
+  border: 1px solid #161004;
+}
+.amap-sw-waypoint {
+  background: #f3ca5a;
+  border-color: #161004;
+  transform: rotate(45deg) scale(0.82);
+  box-shadow: 0 0 4px rgba(243, 202, 90, 0.65);
+}
+
 /* Top right: compact glass buttons the height of the bar. */
 #hud-actions {
   display: flex;

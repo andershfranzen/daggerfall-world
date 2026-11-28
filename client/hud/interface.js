@@ -4,6 +4,7 @@
 //  2. Shows a short arrival title with the real town name on entering the game.
 
 import { installGameArt } from './game-art.js';
+import { installCompassWaypoints } from './waypoints.js';
 
 installGameArt(globalThis.dfwGame);
 
@@ -43,6 +44,9 @@ function buildCompass(root) {
 
 const compass = $('hud-compass');
 const strip = buildCompass(compass);
+if (compass) {
+  globalThis.dfwCompassWaypoints = installCompassWaypoints(compass, { game: globalThis.dfwGame });
+}
 if (strip) {
   let pending = null;
   let frame = 0;

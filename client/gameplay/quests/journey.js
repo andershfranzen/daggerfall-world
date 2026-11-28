@@ -4,6 +4,9 @@
 
 import { locationName } from '../api.js';
 import { formatCountdown } from '../quickslots.js';
+import { resolveQuestWaypoint } from '../../hud/waypoints.js';
+
+export { resolveQuestWaypoint };
 
 const MINUTES_PER_DAY = 1440;
 
@@ -317,4 +320,12 @@ export function selectTrackedQuest(active, trackedUid = null, nowMinutes = null)
     }
   }
   return soonest ?? visible[0];
+}
+
+/**
+ * Convenience wrapper combining the active tracked quest and live world context into a
+ * normalized compass & automap waypoint (or null if none can be derived).
+ */
+export function extractQuestWaypoint(inst, { playerPos = null, location = '', entities = [], doors = [], mapMarkers = [] } = {}) {
+  return resolveQuestWaypoint(inst, playerPos, location, { entities, doors, mapMarkers });
 }
