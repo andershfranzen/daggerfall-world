@@ -4,6 +4,7 @@
 // selected server's /play.html. Policy lives in small Electron-free modules (servers.js,
 // policy.js, config.js, arena2.js); this file wires them to Electron.
 import { app, BrowserWindow, Menu, dialog, ipcMain, session, shell } from 'electron';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,6 +14,7 @@ import {
   LOCAL_ORIGIN, OFFICIAL_ORIGIN, classifyNavigation, isHttpsUpgrade, isSafeExternalUrl, normalizeServerUrl, resolveServer,
 } from './servers.js';
 import { classifySender, isFullscreenShortcut, isPermissionAllowed, isReadRequest, shellShortcut } from './policy.js';
+import { DEFAULT_RELEASES_API_URL, RELEASES_PAGE_URL, checkForUpdates, isTrustedReleaseAssetUrl } from './updater.js';
 
 const SRC_DIR = fileURLToPath(new URL('.', import.meta.url));
 const RENDERER_DIR = join(SRC_DIR, '..', 'renderer');
@@ -20,7 +22,21 @@ const APP_URL = pathToFileURL(RENDERER_DIR).href.replace(/\/?$/, '/');
 const ICON = join(SRC_DIR, '..', 'build', 'icon.png');
 const PARTITION = 'persist:daggerfallworld';
 const isDev = !app.isPackaged;
-const OPTION_KEYS = new Set(['showLauncherOnStart', 'startFullscreen', 'hardwareAcceleration']);
+const OPTION_KEYS = new Set(['showLauncherOnStart', 'startFullscreen', 'hardwareAcceleration', 'autoCheckUpdates']);
+
+function loadBuildMeta() {
+  try {
+    const pkg = JSON.parse(readFileSync(join(SRC_DIR, '..', 'package.json'), 'utf8'));
+    const meta = pkg?.dfwBuild && typeof pkg.dfwBuild === 'object' ? pkg.dfwBuild : {};
+    return {
+      commit: typeof meta.commit === 'string' ? meta.commit : null,
+      publishedAt: typeof meta.publishedAt === 'string' ? meta.publishedAt : null,
+    };
+  } catch {
+    return { commit: null, publishedAt: null };
+  }
+}
+const buildMeta = loadBuildMeta();
 
 // Tests and portable setups may relocate all state. Must happen before anything reads userData.
 const dataOverride = process.env.DFW_DESKTOP_USER_DATA;
@@ -40,6 +56,7 @@ let active = resolveServer(config.server); // the server the window is allowed t
 let arena2 = { ok: false, dir: null, fileCount: 0, problem: null }; // launcher-facing status
 let reader = null; // createArena2Reader for the validated folder
 let boundsTimer = null;
+let lastUpdate = null; // last update check result for this session
 
 // ------------------------------------------------------------------------------ ARENA2 folder
 
@@ -304,13 +321,56 @@ function launcherState() {
   return {
     version: app.getVersion(),
     platform: process.platform,
+    arch: process.arch,
     server: { mode: server.mode, origin: server.origin, label: server.label, insecure: server.insecure, customUrl: config.server.customUrl },
     officialOrigin: OFFICIAL_ORIGIN,
     localOrigin: LOCAL_ORIGIN,
     arena2: { ...arena2 },
-    options: { showLauncherOnStart: config.showLauncherOnStart, startFullscreen: config.startFullscreen, hardwareAcceleration: config.hardwareAcceleration },
+    options: {
+      showLauncherOnStart: config.showLauncherOnStart,
+      startFullscreen: config.startFullscreen,
+      hardwareAcceleration: config.hardwareAcceleration,
+      autoCheckUpdates: config.autoCheckUpdates,
+    },
+    update: lastUpdate ? { ...lastUpdate } : null,
     fullscreen: !!win?.isFullScreen(),
   };
+}
+
+async function runUpdateCheck() {
+  // Unpackaged test runs may point at a local fixture server; packaged builds only talk to GitHub.
+  const testUpdateUrl = isDev ? process.env.DFW_DESKTOP_TEST_UPDATE_URL : '';
+  const result = await checkForUpdates({
+    currentVersion: app.getVersion(),
+    currentCommit: config.buildCommit || buildMeta.commit,
+    currentPublishedAt: config.buildPublishedAt || buildMeta.publishedAt,
+    platform: process.platform,
+    arch: process.arch,
+    apiUrl: testUpdateUrl || DEFAULT_RELEASES_API_URL,
+    allowLoopback: Boolean(testUpdateUrl),
+  });
+  lastUpdate = result;
+  return result;
+}
+
+function openUpdateTarget(url) {
+  const allowLoopback = isDev && Boolean(process.env.DFW_DESKTOP_TEST_UPDATE_URL);
+  const target = typeof url === 'string' && url.trim()
+    ? url.trim()
+    : (lastUpdate?.asset?.url || lastUpdate?.releaseUrl || RELEASES_PAGE_URL);
+  if (!isTrustedReleaseAssetUrl(target, { allowLoopback })) {
+    return { ok: false, error: 'Untrusted update URL.' };
+  }
+  if (allowLoopback && !isSafeExternalUrl(target)) {
+    if (isDev && process.env.DFW_DESKTOP_TEST_EXTERNAL) {
+      externalLog.push(target);
+      globalThis.__dfwExternal = externalLog;
+      return { ok: true, url: target };
+    }
+    return { ok: false, error: 'Only https update links can be opened.' };
+  }
+  openExternal(target);
+  return { ok: true, url: target };
 }
 
 function registerIpc() {
@@ -360,6 +420,8 @@ function registerIpc() {
   });
   handle('dfw:launcher:play', APP, () => { loadGame(); });
   handle('dfw:launcher:open-external', APP, (url) => { openExternal(url); });
+  handle('dfw:launcher:check-update', APP, runUpdateCheck);
+  handle('dfw:launcher:open-update', APP, (url) => openUpdateTarget(url));
   handle('dfw:launcher:quit', APP, () => { app.quit(); });
 }
 

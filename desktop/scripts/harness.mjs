@@ -88,16 +88,19 @@ export async function launchApp({ userData, pick = '', env = {}, args = [] }) {
     ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
     : ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
   const linux = process.platform === 'linux' ? ['--ozone-platform=x11', '--no-sandbox'] : [];
+  const launchEnv = {
+    ...process.env,
+    DFW_DESKTOP_USER_DATA: userData,
+    DFW_DESKTOP_TEST_PICK: pick,
+    DFW_DESKTOP_TEST_EXTERNAL: '1',
+    ...env,
+  };
+  delete launchEnv.ELECTRON_RUN_AS_NODE;
+  if (process.platform === 'linux') delete launchEnv.ELECTRON_OZONE_PLATFORM_HINT;
   const app = await tools.electron.launch({
     executablePath: tools.electronPath,
     args: [DESKTOP_DIR, ...gl, ...linux, ...args],
-    env: {
-      ...process.env,
-      DFW_DESKTOP_USER_DATA: userData,
-      DFW_DESKTOP_TEST_PICK: pick,
-      DFW_DESKTOP_TEST_EXTERNAL: '1',
-      ...env,
-    },
+    env: launchEnv,
   });
   const page = await app.firstWindow();
   return { app, page };

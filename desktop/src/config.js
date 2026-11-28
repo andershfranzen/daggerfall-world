@@ -15,11 +15,16 @@ export const DEFAULT_CONFIG = Object.freeze({
   showLauncherOnStart: false,
   startFullscreen: false,
   hardwareAcceleration: true,
+  autoCheckUpdates: true,
+  buildCommit: null,
+  buildPublishedAt: null,
   window: Object.freeze({ width: 1280, height: 800, x: null, y: null, maximized: false }),
 });
 
 const int = (v, min, max, fallback) => (Number.isInteger(v) && v >= min && v <= max ? v : fallback);
 const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
+const hexCommit = (v) => (typeof v === 'string' && /^[0-9a-f]{7,40}$/i.test(v.trim()) ? v.trim().toLowerCase() : null);
+const isoDate = (v) => (typeof v === 'string' && v.length <= 64 && Number.isFinite(Date.parse(v)) ? v.trim() : null);
 
 /** Coerce anything into a valid config object (unknown keys dropped, bad values defaulted). */
 export function sanitizeConfig(raw) {
@@ -48,6 +53,9 @@ export function sanitizeConfig(raw) {
     showLauncherOnStart: bool(src.showLauncherOnStart, d.showLauncherOnStart),
     startFullscreen: bool(src.startFullscreen, d.startFullscreen),
     hardwareAcceleration: bool(src.hardwareAcceleration, d.hardwareAcceleration),
+    autoCheckUpdates: bool(src.autoCheckUpdates, d.autoCheckUpdates),
+    buildCommit: hexCommit(src.buildCommit),
+    buildPublishedAt: isoDate(src.buildPublishedAt),
     window: {
       width: int(w.width, 640, 16384, d.window.width),
       height: int(w.height, 480, 16384, d.window.height),

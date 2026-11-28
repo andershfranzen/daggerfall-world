@@ -48,6 +48,8 @@ if (location.protocol === 'file:') {
     setOption: (key, value) => call('dfw:launcher:set-option', str(key), value === true),
     play: () => call('dfw:launcher:play'),
     openExternal: (url) => call('dfw:launcher:open-external', str(url)),
+    checkUpdate: () => call('dfw:launcher:check-update'),
+    openUpdate: (url) => call('dfw:launcher:open-update', str(url)),
     quit: () => call('dfw:launcher:quit'),
   }));
 }
