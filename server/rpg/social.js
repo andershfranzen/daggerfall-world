@@ -17,6 +17,7 @@ import { TRADE_RANGE, describeOffer, goldOf, normaliseOffer, offerProblem, settl
 import { accountKeyOf, createContactsService } from './social/contacts.js';
 import { createMailboxService } from './social/mailbox.js';
 import { createPartyTravelService } from './social/party-travel.js';
+import { createCoopPingsService } from './social/pings.js';
 
 export { PROXIMITY_RANGE, SHOUT_RANGE, accountKeyOf };
 
@@ -74,6 +75,7 @@ export function install(ctx) {
   // Forward-declared for sub-services; bound below once view/push exist.
   let mailbox;
   let partyTravel;
+  let coopPings;
 
   const contacts = createContactsService(ctx, {
     now,
@@ -265,6 +267,7 @@ export function install(ctx) {
       tradeRange: TRADE_RANGE,
       contacts: contacts.friendsView(p),
       mail: mailbox.summaryView(p),
+      worldPings: coopPings ? coopPings.listForPlayer(p) : [],
     };
   }
 
@@ -294,6 +297,13 @@ export function install(ctx) {
     locationOf,
     pushParty,
     push,
+  });
+
+  coopPings = createCoopPingsService(ctx, {
+    now,
+    online,
+    partyOfPlayer,
+    locationOf,
   });
 
   // ------------------------------------------------------------ party persistence
@@ -562,6 +572,16 @@ export function install(ctx) {
 
   txAction('party.ping', (p, args = {}) => {
     partyTravel.sendPing(p, args);
+  });
+
+  ctx.onAction('social.ping', (p, args = {}) => {
+    settlePending();
+    coopPings.createPing(p, args);
+  });
+
+  ctx.onAction('social.ping.clear', (p, args = {}) => {
+    settlePending();
+    coopPings.clearPings(p, args);
   });
 
   ctx.onAction('party.travelQuote', (p, args = {}) => {
@@ -884,6 +904,7 @@ export function install(ctx) {
       }
     }
     const acctKey = contacts.markOffline(p);
+    coopPings.onLeave(p);
     if (acctKey) pushFriendsOf(acctKey);
     pushAll(p.id);
   });
@@ -903,6 +924,7 @@ export function install(ctx) {
     }
     for (const trade of [...trades.values()]) refresh(trade);
     partyTravel.tick(parties);
+    coopPings.tick();
   });
 
   // Share kill progression with nearby party members via a gameplay event.
@@ -984,6 +1006,7 @@ export function install(ctx) {
     memberLocationView: (party, id) => partyTravel.memberLocationView(party, id),
     quoteToLeader: (p, args) => partyTravel.quoteToLeader(p, args),
   };
+  services.coopPings = coopPings;
 
-  return { parties, trades, invites, contacts, mailbox, partyTravel, view, settlePending, chatAudience };
+  return { parties, trades, invites, contacts, mailbox, partyTravel, coopPings, view, settlePending, chatAudience };
 }

@@ -1,0 +1,253 @@
+/* In-World Co-op Pings — 3D projected billboards, HUD ping feed, and Shift+V quick selector.
+ * Styled to match Daggerfall World's carved granite & verdigris DOS aesthetic (0px radius, 2px bevels).
+ */
+
+.cp-kind-rally { --cp-accent: #f0c048; --cp-bg: rgba(42, 34, 16, 0.92); }
+.cp-kind-enemy { --cp-accent: #e84848; --cp-bg: rgba(46, 18, 18, 0.92); }
+.cp-kind-door  { --cp-accent: #42d488; --cp-bg: rgba(16, 40, 28, 0.92); }
+.cp-kind-loot  { --cp-accent: #f59b38; --cp-bg: rgba(46, 30, 14, 0.92); }
+
+/* ------------------------------------------------------------ 3D projected world billboards */
+.cp-world-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  overflow: hidden;
+}
+
+.cp-billboard {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 112px;
+  max-width: 220px;
+  font: 600 12px/1.2 var(--font-ui, ui-sans-serif, sans-serif);
+  color: var(--text, #e6e9ee);
+  text-shadow: 1px 1px 0 #000;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.cp-bb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--cp-bg, rgba(24, 26, 30, 0.92));
+  border: 2px solid var(--cp-accent, #f0c048);
+  box-shadow: 0 0 0 1px #060708, 0 0 12px color-mix(in srgb, var(--cp-accent) 45%, transparent), 2px 2px 0 rgba(0, 0, 0, 0.72);
+  white-space: nowrap;
+}
+
+.cp-bb-glyph {
+  color: var(--cp-accent, #f0c048);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.cp-bb-title {
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
+.cp-bb-dist {
+  color: var(--cp-accent, #f0c048);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  margin-left: 2px;
+}
+
+.cp-bb-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 1px 6px;
+  background: rgba(14, 15, 18, 0.85);
+  border: 1px solid #353840;
+  font-size: 10px;
+  color: var(--text-2, #b4bac4);
+}
+
+.cp-bb-bar {
+  width: 34px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.cp-bb-fill {
+  display: block;
+  height: 100%;
+  background: var(--cp-accent, #f0c048);
+}
+
+.cp-bb-stem {
+  width: 2px;
+  height: 14px;
+  background: linear-gradient(180deg, var(--cp-accent, #f0c048), transparent);
+}
+
+/* ------------------------------------------------------------ HUD ping banner / feed */
+.cp-hud-feed {
+  position: fixed;
+  right: 14px;
+  bottom: 8.6rem;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  pointer-events: none;
+  max-width: min(92vw, 400px);
+}
+
+.cp-hud-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 6px;
+  background: var(--cp-bg, rgba(28, 30, 34, 0.92));
+  border: 2px solid;
+  border-color: var(--cp-accent, #f0c048) #141619 #141619 var(--cp-accent, #f0c048);
+  box-shadow: 0 0 0 1px #060708, 2px 2px 0 rgba(0, 0, 0, 0.72);
+  color: var(--text, #e6e9ee);
+  font: 600 12px/1.2 var(--font-ui, ui-sans-serif, sans-serif);
+  letter-spacing: 0.03em;
+  text-shadow: 1px 1px 0 #000;
+  pointer-events: auto;
+}
+
+.cp-hud-glyph {
+  color: var(--cp-accent, #f0c048);
+  font-size: 13px;
+}
+
+.cp-hud-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 3px;
+  background: rgba(8, 10, 12, 0.75);
+  border: 1px solid color-mix(in srgb, var(--cp-accent) 55%, #111);
+  color: var(--cp-accent, #f0c048);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+
+.cp-hud-clear {
+  margin-left: 2px;
+  padding: 0 4px;
+  background: rgba(20, 22, 26, 0.85);
+  border: 1px solid #5a5f68;
+  color: var(--text-2, #b4bac4);
+  font: 700 12px/1 var(--font-mono, monospace);
+  cursor: pointer;
+}
+.cp-hud-clear:hover {
+  color: #fff;
+  border-color: var(--cp-accent, #f0c048);
+}
+
+.cp-hud-timer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.cp-hud-timer-fill {
+  display: block;
+  height: 100%;
+  background: var(--cp-accent, #f0c048);
+}
+
+/* ------------------------------------------------------------ Shift+V quick ping selector */
+.cp-picker {
+  position: fixed;
+  left: 50%;
+  bottom: 8.2rem;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--glass-solid, rgba(30, 32, 36, 0.96));
+  border: 2px solid;
+  border-color: var(--bevel, #828791 #141619 #141619 #828791);
+  box-shadow: 0 0 0 1px #060708, 4px 4px 0 rgba(0, 0, 0, 0.75);
+  pointer-events: auto;
+}
+
+.cp-picker-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--text-2, #b4bac4);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.cp-picker-title {
+  color: var(--accent-hi, #a4dadb);
+  font-weight: 700;
+}
+
+.cp-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cp-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  background: var(--cp-bg, #2a2d33);
+  border: 2px solid;
+  border-color: var(--cp-accent, #6f747e) #141619 #141619 var(--cp-accent, #6f747e);
+  color: var(--text, #e6e9ee);
+  font: 600 12px/1.1 var(--font-ui, ui-sans-serif, sans-serif);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-shadow: 1px 1px 0 #000;
+  cursor: pointer;
+}
+
+.cp-pick-btn:hover {
+  filter: brightness(1.18);
+  color: #fff;
+}
+
+.cp-pick-btn kbd {
+  padding: 1px 4px;
+  background: rgba(8, 10, 12, 0.8);
+  border: 1px solid #555a63;
+  color: var(--cp-accent, #d8dde6);
+  font: 600 10px/1.1 var(--font-mono, monospace);
+}
+
+.cp-pick-glyph {
+  color: var(--cp-accent, #e6e9ee);
+  font-size: 13px;
+}
+
+.cp-pick-clear {
+  --cp-accent: #838a94;
+  --cp-bg: #26292f;
+}
