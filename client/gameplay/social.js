@@ -6,6 +6,7 @@
 //   - Letters: account mailbox with inbox, sent, reply threading, unread badge, cursor pagination,
 //     plain-text rendering, per-viewer delete, and letter evidence reporting.
 import { getItemArtSource, itemIcon } from './inventory/icons.js';
+import { install as installCoopPings, parsePingCommand } from './coop-pings.js';
 import {
   CHAT_HELP_SUMMARY,
   describeFriendPresence,
@@ -73,6 +74,7 @@ function loadStyles() {
 
 export function install(api) {
   loadStyles();
+  const coopPings = installCoopPings(api);
   getItemArtSource(api);
   const ui = {
     tab: 'fellowship', // 'fellowship' | 'friends' | 'letters'
@@ -344,12 +346,25 @@ export function install(api) {
     const form = document.getElementById('chat-form');
     const input = document.getElementById('chat-input');
     form?.addEventListener('submit', (e) => {
-      const cmd = parseChatInput(input?.value ?? '');
+      const raw = input?.value ?? '';
+      const pingCmd = parsePingCommand(raw);
+      if (pingCmd) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (pingCmd.action === 'clear') coopPings.clearPings();
+        else coopPings.dropPing(pingCmd.kind, pingCmd.label);
+        if (input) {
+          input.value = '';
+          input.blur();
+        }
+        return;
+      }
+      const cmd = parseChatInput(raw);
       e.preventDefault();
       e.stopImmediatePropagation();
       if (cmd) {
         if (cmd.channel === 'help') {
-          systemChatLine(CHAT_HELP_SUMMARY, 'chat-help');
+          systemChatLine(`${CHAT_HELP_SUMMARY} · /ping [rally|enemy|door|loot|clear] [note]`, 'chat-help');
         } else if (cmd.channel === 'whisper') {
           if (!cmd.target || !cmd.text) {
             systemChatLine('Usage: /w <name> <message> (quote names with spaces).', 'chat-help');
@@ -366,8 +381,8 @@ export function install(api) {
       }
     }, true);
     if (input) {
-      input.placeholder = 'Say nearby · /yell to shout · /help';
-      input.title = 'Plain text speaks nearby (~24 m). Start with / or /yell to shout across the area. /p, /r, /g, /w, /me, /help.';
+      input.placeholder = 'Say nearby · /yell to shout · /ping · /help';
+      input.title = 'Plain text speaks nearby (~24 m). Start with / or /yell to shout across the area. /p, /r, /g, /w, /me, /ping, /help.';
     }
   }
 
