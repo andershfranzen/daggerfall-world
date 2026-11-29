@@ -12,18 +12,29 @@ export function profileKey(name) {
   return String(name).trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+export const PLAYER_NAME_LIMIT = 24;
+export const PLAYER_NAME_HINT = 'Up to 24 characters. Start with a letter or number. Spaces, apostrophes, periods, hyphens and underscores are allowed.';
+const PLAYER_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'-]*$/u;
+
+function normalizeDisplayName(name) {
+  return name.normalize('NFC').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim().replace(/\s+/g, ' ');
+}
+
 export function cleanDisplayName(name) {
-  return String(name).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().replace(/\s+/g, ' ').slice(0, 24);
+  return normalizeDisplayName(String(name)).slice(0, PLAYER_NAME_LIMIT);
+}
+
+export function cleanPlayerName(raw, max = PLAYER_NAME_LIMIT) {
+  if (typeof raw !== 'string') return null;
+  const name = normalizeDisplayName(raw);
+  return name.length <= max && PLAYER_NAME_PATTERN.test(name) ? name : null;
 }
 
 /** Mirrors the server's rule so we can explain problems before connecting. */
 export function nameProblem(name) {
-  const n = cleanDisplayName(name);
+  const n = normalizeDisplayName(String(name));
   if (!n) return 'Enter a name for your traveller.';
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} _'-]*$/u.test(n)) {
-    return "Names may use letters, digits, spaces, _ ' and -, and must start with a letter or digit.";
-  }
-  return null;
+  return cleanPlayerName(n) ? null : PLAYER_NAME_HINT;
 }
 
 function safeStorage(storage) {

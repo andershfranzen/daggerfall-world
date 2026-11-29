@@ -86,8 +86,7 @@ export function renderProfessionsSubtab(container, state = {}, actions = {}) {
   root.append(
     el('header', { class: 'prof-head' },
       el('div', { class: 'prof-title-block' },
-        el('h2', { text: 'Professions & Guild Craft' }),
-        el('span', { class: 'prof-sub', text: 'Character mastery, known schematics, and daily account writs' }),
+        el('span', { class: 'prof-sub', text: 'Crafting, gathering and daily writs' }),
       ),
       el('div', { class: 'prof-head-meta' },
         state.gold != null ? el('span', { class: 'prof-stat-pill', text: `${state.gold} gp` }) : null,
@@ -107,14 +106,15 @@ export function renderProfessionsSubtab(container, state = {}, actions = {}) {
   );
 
   if (state.error) {
-    root.append(el('div', { class: 'prof-alert prof-alert-err', role: 'alert', text: state.error }));
+    root.append(el('div', { class: 'prof-alert prof-alert-err', role: 'alert' }, state.error,
+      actions.refresh ? el('button', { type: 'button', class: 'prof-btn prof-btn-sm', onclick: actions.refresh }, 'Try again') : null));
   }
 
   if (subtab === 'ranks') {
     const groups = ['gathering', 'crafting', 'arcane'];
     const grid = el('div', { class: 'prof-groups' });
     for (const kind of groups) {
-      const list = tracks.filter((t) => t.kind === kind);
+      const list = tracks.filter((t) => t.kind === kind).sort((a, b) => b.xp - a.xp);
       if (!list.length) continue;
       grid.append(
         el('section', { class: 'prof-group' },
@@ -151,7 +151,8 @@ export function renderProfessionsSubtab(container, state = {}, actions = {}) {
       { id: 'carpentry', label: 'Carpentry' },
       { id: 'cooking', label: 'Cooking' },
     ];
-    const shown = recipeFilter === 'all' ? recipes : recipes.filter((r) => r.profession === recipeFilter);
+    const shown = recipes.filter((r) => (recipeFilter === 'all' || r.profession === recipeFilter)
+      && (!state.craftable || (r.canCraft ?? (r.unlocked && r.inputs.every((input) => input.enough)))));
     root.append(
       el('div', { class: 'prof-filter-bar' },
         filters.map((f) => el('button', {
@@ -159,6 +160,9 @@ export function renderProfessionsSubtab(container, state = {}, actions = {}) {
           class: `prof-chip${recipeFilter === f.id ? ' is-active' : ''}`,
           onclick: () => actions.setRecipeFilter?.(f.id),
         }, f.label)),
+        el('label', { class: 'prof-check' }, el('input', {
+          type: 'checkbox', checked: !!state.craftable, onchange: (e) => actions.setCraftable?.(e.target.checked),
+        }), ' Craftable only'),
       ),
       el('div', { class: 'prof-recipe-list' },
         shown.length
@@ -195,6 +199,11 @@ export function renderProfessionsSubtab(container, state = {}, actions = {}) {
       ),
     );
   } else if (subtab === 'writs') {
+    if (!board) {
+      root.append(el('p', { class: 'prof-empty', role: 'status', text: state.error ? 'Daily writs are unavailable.' : 'Loading daily writs…' }));
+      container.append(root);
+      return;
+    }
     root.append(
       el('div', { class: 'prof-writ-banner' },
         el('div', {},
@@ -215,7 +224,7 @@ export function renderProfessionsSubtab(container, state = {}, actions = {}) {
           el('p', { class: 'prof-desc', text: w.description }),
           el('div', { class: 'prof-writ-reqs' },
             el('span', { class: 'prof-io-lbl', text: 'Deliver:' }),
-            w.requirements.map((req) => el('span', {
+            (w.requirements ?? []).map((req) => el('span', {
               class: `prof-ing${req.enough || w.completed ? ' is-ok' : ' is-miss'}`,
               text: `${req.name} ${w.completed ? req.quantity : req.have}/${req.quantity}`,
             })),
@@ -230,7 +239,7 @@ export function renderProfessionsSubtab(container, state = {}, actions = {}) {
               class: 'prof-btn prof-btn-primary',
               disabled: !!state.busy || w.completed || !w.canTurnIn,
               onclick: () => actions.turnInWrit?.(w.writId),
-            }, w.completed ? 'Turned In' : 'Deliver Writ'),
+            }, w.completed ? 'Turned in' : w.canTurnIn ? 'Deliver writ' : 'Materials needed'),
           ),
         )),
       ),
@@ -348,6 +357,11 @@ export function renderCraftingStation(container, stationState = {}, actions = {}
         ),
       ),
       el('div', { class: 'prof-craft-bar' },
+        el('p', { class: 'prof-craft-total', text: !selected.unlocked ? `Requires rank ${selected.minRank}`
+          : !allInputsReady ? `Need ${selected.inputs.filter((input) => input.have < input.quantity * qty)
+            .map((input) => `${input.quantity * qty - input.have} ${input.name}`).join(', ')}`
+          : !goldReady ? `Need ${totalFee - (stationState.gold ?? 0)} more gold`
+          : `${totalOutQty} × ${selected.output.name} · ${totalFee ? `${totalFee} gold` : 'No fee'}` }),
         el('label', { class: 'prof-qty-box' },
           el('span', { class: 'prof-dim', text: 'Batch' }),
           el('input', {
@@ -459,6 +473,10 @@ export function install(api) {
   const ui = {
     subtab: 'ranks',
     recipeFilter: 'all',
+    craftable: false,
+    summaryPending: false,
+    summaryError: null,
+    summaryRequest: null,
     summary: null,
     station: null,
     selectedRecipeId: null,
@@ -483,6 +501,9 @@ export function install(api) {
       ui.gatherTimer = null;
     }
     ui.summary = null;
+    ui.summaryPending = false;
+    ui.summaryError = null;
+    ui.summaryRequest = null;
     ui.station = null;
     ui.activeGather = null;
     ui.nearbyNode = null;
@@ -514,18 +535,36 @@ export function install(api) {
     });
   }
 
+  function refreshSummary() {
+    if (ui.summaryPending) return;
+    const request = Symbol();
+    ui.summaryRequest = request;
+    ui.summaryPending = true;
+    ui.summaryError = null;
+    rerenderProfessions();
+    Promise.resolve(api.act('profession.summary', {}, { quiet: true })).then((result) => {
+      if (ui.summaryRequest !== request) return;
+      ui.summaryRequest = null;
+      ui.summaryPending = false;
+      if (!result?.ok) ui.summaryError = result?.error || 'Could not load the professions ledger.';
+      rerenderProfessions();
+    });
+  }
+
   function rerenderProfessions() {
     if (!ui.profContainer?.isConnected || api.panel !== PANEL_ID) return;
     renderProfessionsSubtab(ui.profContainer, {
       ...(ui.summary || {}),
       subtab: ui.subtab,
       recipeFilter: ui.recipeFilter,
-      busy: ui.busy,
-      error: ui.error,
+      craftable: ui.craftable,
+      busy: ui.busy || ui.summaryPending,
+      error: ui.summaryError || ui.error,
     }, {
       setSubtab: (t) => { ui.subtab = t; rerenderProfessions(); },
       setRecipeFilter: (f) => { ui.recipeFilter = f; rerenderProfessions(); },
-      refresh: () => api.act('profession.summary', {}),
+      setCraftable: (value) => { ui.craftable = value; rerenderProfessions(); },
+      refresh: refreshSummary,
       turnInWrit: (writId) => {
         ui.busy = true;
         ui.error = null;
@@ -582,7 +621,7 @@ export function install(api) {
 
   api.registerPanel(PANEL_ID, 'Professions', (root) => {
     ui.profContainer = root;
-    if (!ui.summary) api.act('profession.summary', {});
+    if (!ui.summary && !ui.summaryError) refreshSummary();
     rerenderProfessions();
   }, { order: 1.5 });
 
@@ -615,6 +654,8 @@ export function install(api) {
     if (!ev || typeof ev !== 'object') return;
     switch (ev.kind) {
       case 'profession.summary':
+        ui.summaryPending = false;
+        ui.summaryError = null;
         ui.busy = false;
         ui.error = null;
         ui.summary = ev;

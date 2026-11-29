@@ -165,10 +165,10 @@ export function install(api) {
             api.act('shop.pick', { shelf: v.shelf, key, quantity: Math.min(it.quantity, 99, ui.qty.get(key) ?? 1), price: it.price });
             rerender();
           },
-        }, 'Take')));
+        }, 'Add to basket')));
     }
     if (!v.items.length) ul.append(el('li', { class: 'shop-empty', text: 'This shelf is empty.' }));
-    wrap.append(ul, el('p', { class: 'shop-hint', text: `${v.keeper.name} minds the shop. Take goods to your basket and pay at the counter. Prices follow the shop’s quality, your Mercantile and Personality, and the region’s market.` }));
+    wrap.append(ul, el('p', { class: 'shop-hint', text: `${v.keeper.name} minds the shop. Add items to your basket and pay at the counter.` }));
     basketBox(wrap);
   }
 
@@ -200,8 +200,13 @@ export function install(api) {
         }, b.keeper ? `Pay ${b.keeper.name} ${b.total} g` : 'Pay'),
         el('button', {
           type: 'button', class: 'btn shop-steal', disabled: ui.busy,
-          onclick: () => { ui.busy = true; api.act('shop.steal', { basket: b.basket, seq: b.seq }); rerender(); },
-        }, 'Steal')),
+          onclick: () => {
+            if (!globalThis.confirm('Take the goods without paying? The shopkeeper may report the theft.')) return;
+            ui.busy = true;
+            api.act('shop.steal', { basket: b.basket, seq: b.seq });
+            rerender();
+          },
+        }, 'Take without paying')),
       el('p', { class: 'shop-hint', text: 'Pay at the counter. Unpaid goods go back on the shelves if you leave the shop.' })));
   }
 

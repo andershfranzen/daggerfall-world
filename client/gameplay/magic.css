@@ -158,3 +158,9 @@ canvas.fp-spell[hidden] { display: none; }
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
   gap: .35rem;
 }
+
+.mg-maker { width: min(100%, 54rem); margin-inline: auto; }
+.mg-preview { display: grid; gap: 0.25rem; border: 1px solid var(--border-strong); padding: 0.65rem; background: var(--surface-2); }
+.mg-maker-actions { position: sticky; inset-block-end: 0; background: var(--surface-2); padding: 0.55rem; }
+.mg-more > summary { cursor: pointer; padding: 0.4rem; }
+.mg-more[open] { min-width: 9rem; }

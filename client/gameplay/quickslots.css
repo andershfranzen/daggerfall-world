@@ -306,3 +306,16 @@ body[data-menu] .touch-overlay { display: none; }
   .qs-bar { max-width: 96vw; overflow-x: auto; }
   .qs-slot { width: 4.1rem; }
 }
+
+.qs-picker { grid-template-rows: auto auto minmax(0, 1fr) auto; overflow: hidden; }
+.qs-picker-items { overflow: auto; min-height: 0; }
+.qs-picker-group { margin: 0.45rem 0 0.3rem; font-size: 0.82rem; }
+.qs-picker-current { margin: 0; font-size: 0.85rem; color: #b8c7d5; }
+.qs-pick-item[aria-pressed="true"] { border-color: #7aafaf; }
+.hud-tutorial { z-index: 46; }
+.tut-body { min-height: 4.4em; }
+.help-card summary { cursor: pointer; }
+@media (max-width: 640px) {
+  .hud-tutorial { box-sizing: border-box; left: 0.65rem; top: 7.5rem; width: min(23rem, calc(100vw - 1.3rem)); }
+  .tut-actions .btn { min-height: 2.5rem; }
+}

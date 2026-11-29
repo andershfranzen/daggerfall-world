@@ -56,7 +56,7 @@ export function install(api) {
   // Shared art source (inventory/icons.js) owns decoded icons, cached dolls and the file lifecycle.
   const icons = getItemArtSource(api);
   const GOLD = { template: 'gold', name: 'Gold' };
-  const ui = { tab: 'weapons', selected: null, query: '', slotFilter: null, loot: null, dropQty: 1, status: null, pending: null, listScroll: 0, book: null };
+  const ui = { tab: 'all', mobileView: 'pack', mobileReturn: 'pack', sort: 'default', selected: null, query: '', slotFilter: null, loot: null, dropQty: 1, status: null, pending: null, listScroll: 0, book: null };
   let container = null;
 
   const rpg = () => api.state?.character ?? null;
@@ -163,12 +163,26 @@ export function install(api) {
     return box;
   }
 
-  function select(id, { focus = true } = {}) {
+  const narrowInventory = () => Boolean(globalThis.matchMedia?.('(max-width: 640px)').matches);
+  function showMobileView(view, focus) {
+    ui.mobileView = view;
+    rerender();
+    const scroller = container?.closest('#menu-panel');
+    if (scroller && narrowInventory()) scroller.scrollTop = 0;
+    if (focus) focusKey(focus);
+  }
+
+  function select(id, { focus = true, openDetails = true } = {}) {
     ui.selected = id;
     ui.dropQty = 1;
     const it = rpg()?.inventory?.find((i) => i.id === id);
     if (it && !ui.slotFilter && ui.tab !== 'all') ui.tab = tabOf(it);
     if (ui.status?.kind !== 'pending') ui.status = null;
+    if (it && openDetails && narrowInventory()) {
+      if (ui.mobileView !== 'details') ui.mobileReturn = ui.mobileView;
+      showMobileView('details', 'inventory-details-back');
+      return;
+    }
     rerender();
     if (focus) queueMicrotask(() => {
       const row = container?.querySelector(`.inv-row[data-item-id="${CSS.escape(id)}"]`);
@@ -187,11 +201,18 @@ export function install(api) {
     }
     const inv = r.inventory;
     if (ui.selected && !inv.some((i) => i.id === ui.selected)) ui.selected = null;
+    if (!ui.selected && ui.mobileView === 'details') ui.mobileView = ui.mobileReturn;
+    root.dataset.inventoryView = ui.mobileView;
     const sel = inv.find((i) => i.id === ui.selected) || null;
     const cmp = sel && isWearable(sel) ? compareItem(r, sel) : null;
 
     root.append(...[
       summary(r),
+      el('nav', { class: 'inv-mobile-nav', 'aria-label': 'Inventory views' },
+        ...[['pack', 'Bag'], ['equipment', 'Equipment']].map(([id, label]) => el('button', {
+          type: 'button', class: 'btn btn-small', 'aria-pressed': String(ui.mobileView === id),
+          'data-focus-key': `inventory-view-${id}`, onclick: () => showMobileView(id, `inventory-view-${id}`),
+        }, label))),
       el('div', { class: 'inv-layout' }, equipment(r, sel, cmp), pack(r), side(r, sel, cmp)),
       ui.book ? bookView() : ui.loot ? lootView() : nearbyLoot(),
     ].filter(Boolean));
@@ -248,7 +269,7 @@ export function install(api) {
         'data-state': state, 'aria-label': desc, 'aria-pressed': state === 'selected' || state === 'filter' ? 'true' : 'false',
         onclick: () => {
           if (it) { ui.slotFilter = null; select(it.id, { focus: false }); focusKey(`slot-${slot}`); }
-          else { ui.slotFilter = ui.slotFilter === slot ? null : slot; ui.listScroll = 0; rerender(); }
+          else { ui.slotFilter = ui.slotFilter === slot ? null : slot; ui.listScroll = 0; showMobileView('pack', 'inv-search'); }
         },
         onkeydown: (e) => {
           if (e.key === 'Home') { e.preventDefault(); focusKey(`slot-${slots[0]}`); return; }
@@ -317,7 +338,22 @@ export function install(api) {
   }
 
   function side(r, sel, cmp) {
-    return el('div', { class: 'inv-side' }, inspector(r, sel, cmp), actionBar(r, sel, cmp));
+    const back = () => showMobileView(ui.mobileReturn, ui.mobileReturn === 'pack' && sel
+      ? `item-${sel.id}` : `inventory-view-${ui.mobileReturn}`);
+    return el('div', {
+      class: 'inv-side', onkeydown: (e) => {
+        if (e.key === 'Escape' && narrowInventory() && ui.mobileView === 'details') {
+          e.stopPropagation();
+          e.preventDefault();
+          back();
+        }
+      },
+    },
+      el('button', {
+        type: 'button', class: 'btn btn-small inv-details-back', 'data-focus-key': 'inventory-details-back', onclick: back,
+      }, ui.mobileReturn === 'equipment' ? 'Back to equipment' : 'Back to bag'),
+      inspector(r, sel, cmp), sel || ui.status ? actionBar(r, sel, cmp) : null);
+
   }
 
   function tabs(r) {
@@ -375,7 +411,12 @@ export function install(api) {
         type: 'button', class: 'inv-search-clear', 'aria-label': 'Clear search', 'data-focus-key': 'search-clear',
         onclick: () => { ui.query = ''; ui.listScroll = 0; rerender(); focusKey('inv-search'); },
       }, '×') : null);
-    const row = el('div', { class: 'inv-filter' }, wrap);
+    const sort = el('select', {
+      class: 'inv-sort', 'aria-label': 'Sort items', 'data-focus-key': 'inv-sort',
+      onchange: (e) => { ui.sort = e.target.value; ui.listScroll = 0; rerender(); },
+    }, ...[['default', 'Sort: Default'], ['name', 'Name'], ['weight', 'Heaviest'], ['value', 'Most valuable']].map(([value, text]) =>
+      el('option', { value, selected: ui.sort === value, text })));
+    const row = el('div', { class: 'inv-filter' }, wrap, sort);
     if (ui.query.trim() && !ui.slotFilter && ui.tab !== 'all') {
       const allCount = itemsForTab(r.inventory, 'all', ui.query).length;
       const tabCount = itemsForTab(r.inventory, ui.tab, ui.query).length;
@@ -395,9 +436,15 @@ export function install(api) {
   }
 
   function visibleItems(r) {
-    if (!ui.slotFilter) return itemsForTab(r.inventory, ui.tab, ui.query);
-    return r.inventory.filter((i) => fitsSlot(i, ui.slotFilter) && matchesQuery(i, ui.query))
-      .sort((a, b) => (b.equipped ? 1 : 0) - (a.equipped ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+    const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+    const items = ui.slotFilter
+      ? r.inventory.filter((i) => fitsSlot(i, ui.slotFilter) && matchesQuery(i, ui.query))
+        .sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped) || byName(a, b))
+      : itemsForTab(r.inventory, ui.tab, ui.query);
+    if (ui.sort === 'name') return items.sort(byName);
+    if (ui.sort === 'weight') return items.sort((a, b) => (b.weight || 0) * (b.quantity || 1) - (a.weight || 0) * (a.quantity || 1) || byName(a, b));
+    if (ui.sort === 'value') return items.sort((a, b) => (b.value || 0) - (a.value || 0) || byName(a, b));
+    return items;
   }
 
   function listView(r) {
@@ -422,7 +469,7 @@ export function install(api) {
         keyStat(it),
         ch ? `${ch.current}/${ch.max} chg` : (pct != null && pct < 100 ? `${conditionLabel(it)} ${pct}%` : null),
       ].filter(Boolean).join(' · ');
-      const moveTo = (k) => { const next = items[Math.max(0, Math.min(items.length - 1, k))]; if (next) select(next.id); };
+      const moveTo = (k) => { const next = items[Math.max(0, Math.min(items.length - 1, k))]; if (next) select(next.id, { openDetails: false }); };
       list.append(el('li', {
         role: 'option', class: `inv-row${broken ? ' inv-row-broken' : ''}`, 'data-item-id': it.id, 'data-focus-key': `item-${it.id}`,
         'aria-selected': selected ? 'true' : 'false', tabindex: n === focusIdx ? 0 : -1,
@@ -713,6 +760,10 @@ export function install(api) {
     return sec;
   }
 
+  api.on('characterChange', () => { ui.mobileView = 'pack'; ui.mobileReturn = 'pack'; });
+  api.on('panel', ({ id, open }) => {
+    if (id === 'inventory' && !open) ui.mobileView = 'pack';
+  });
   api.registerPanel('inventory', 'Inventory', render, { watch: inventoryWatch });
   return { icons, ui };
 }

@@ -6,6 +6,7 @@ import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { WebSocketServer } from 'ws';
+import { cleanPlayerName, PLAYER_NAME_HINT } from '../client/lib/identity.js';
 import {
   openStore,
   CorruptCharacterError,
@@ -95,7 +96,6 @@ export const CLOSE = Object.freeze({
 });
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
-const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _'-]*$/u;
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 const MAX_API_BODY_BYTES = 4096;
@@ -192,10 +192,7 @@ function bucket(ratePerSec, burst) {
 }
 
 export function cleanName(raw, maxLen) {
-  if (typeof raw !== 'string') return null;
-  const name = raw.normalize('NFC').replace(CONTROL_RE, '').replace(/\s+/g, ' ').trim();
-  if (name.length < 1 || name.length > maxLen || !NAME_RE.test(name)) return null;
-  return name;
+  return cleanPlayerName(raw, maxLen);
 }
 
 /** Accepts `{id, username}` from accounts.resolveUpgrade; anything else counts as unauthenticated. */
@@ -806,7 +803,7 @@ export function createGameServer(options = {}) {
       const name = cleanName(rawName, cfg.maxNameLength);
       if (!name) {
         return sendJson(req, res, 400, {
-          error: `invalid name: 1-${cfg.maxNameLength} letters, digits, spaces, _ ' - (must start with a letter or digit)`,
+          error: PLAYER_NAME_HINT,
           code: 'INVALID_NAME',
           field: 'name',
         }, corp);

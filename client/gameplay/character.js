@@ -103,7 +103,6 @@ export function install(api) {
       const d = ui.draft;
       if (!d) return;
       d.pending = true;
-      d.rollKey = ''; // accept the next roll even if identical
       send('character.roll', d.rollRequest());
       rerender();
     },
@@ -140,6 +139,7 @@ export function install(api) {
     ui.draft.localCareers ??= ui.localCareers ?? null;
     ui.draft.classic ??= ui.classic ?? null;
     ui.draft.serverBiography = !!ch?.classicData?.biography;
+    ui.draft.biographyItemNames = ch?.classicData?.biographyItemNames ?? {};
     if (ch?.draft) ui.draft.syncRoll(ch.draft);
     ui.error = null;
     if (!isOpen()) api.openPanel(PANEL);
@@ -157,6 +157,7 @@ export function install(api) {
   }
 
   function render(container) {
+    const previousStepBody = ui.container?.querySelector('.cc-step-body');
     ui.container = container;
     container.classList.add('cc-panel');
     const ch = character();
@@ -171,22 +172,25 @@ export function install(api) {
       ui.draft.localCareers ??= ui.localCareers ?? null;
       ui.draft.classic ??= ui.classic ?? null;
       ui.draft.serverBiography = !!ch.classicData?.biography;
+      ui.draft.biographyItemNames = ch.classicData?.biographyItemNames ?? {};
       // Pull the server's roll on every render: the shell may redraw the panel on a state message
       // before this module's own 'state' listener has run.
       if (ch.draft) ui.draft.syncRoll(ch.draft);
       const step = ui.draft.step;
-      renderWizard(container, ui.draft, ctl);
+      const entering = step !== ui.lastStep;
+      const scroll = entering ? 0 : previousStepBody?.scrollTop ?? 0;
+      const stepBody = renderWizard(container, ui.draft, ctl, { entering });
       const menu = container.closest?.('#game-menu');
       if (menu) menu.dataset.wizard = 'true';
-      if (step !== ui.lastStep) {
-        // New step: start keyboard navigation at its field or heading. A microtask runs after the
-        // shell's own focus restore, whichever of us drew the panel.
-        ui.lastStep = step;
-        queueMicrotask(() => {
-          if (!container.isConnected) return;
+      ui.lastStep = step;
+      // Restore the step's scroll after the shell has attached its new panel body.
+      queueMicrotask(() => {
+        if (!stepBody.isConnected) return;
+        stepBody.scrollTop = scroll;
+        if (entering) {
           (container.querySelector('[data-autofocus]') ?? container.querySelector('.cc-wizard-head h2'))?.focus({ preventScroll: true });
-        });
-      }
+        }
+      });
     } else {
       ui.mode = 'sheet';
       const menu = container.closest?.('#game-menu');

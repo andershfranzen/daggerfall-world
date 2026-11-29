@@ -234,45 +234,6 @@
 }
 
 /* Category filter & legend bar */
-.travel-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.travel-fchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.24rem 0.52rem;
-  font: 600 0.7rem/1.1 var(--tr-head);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--tr-dim);
-  text-shadow: 1px 1px 0 #000;
-  background: linear-gradient(180deg, #3c4047 0 50%, #2e3138 50% 100%);
-  border: 2px solid;
-  border-color: #727780 #141619 #141619 #727780;
-  border-radius: 0;
-  box-shadow: 0 0 0 1px #060708;
-  cursor: pointer;
-}
-.travel-fchip:hover { color: #fff; border-color: #9ba1ab #141619 #141619 #9ba1ab; }
-.travel-fchip[aria-pressed="true"] {
-  color: #eef7f7;
-  background: linear-gradient(180deg, #346f72 0 50%, #245153 50% 100%);
-  border-color: #7ab8ba #112a2b #112a2b #7ab8ba;
-}
-.travel-fchip-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border: 1px solid #060708;
-}
-.travel-fchip-n {
-  font: 600 0.68rem/1 var(--tr-mono);
-  color: var(--tr-mute);
-  font-variant-numeric: tabular-nums;
-}
 .travel-fchip[aria-pressed="true"] .travel-fchip-n { color: var(--tr-cool-hi); }
 
 /* ---- Right column: directory & travel decree ---- */
@@ -366,3 +327,12 @@
 .has-classic-west .travel-part[data-direction="west"]::before { content: ""; --travel-direction: var(--classic-west); }
 .has-classic-east .travel-part[data-direction="east"]::before { content: ""; --travel-direction: var(--classic-east); }
 .travel-art-error { color: var(--tr-warn); }
+
+.travel-find .travel-filter { max-width: 45%; }
+.travel-hoverbar { min-height: 1.5rem; }
+@media (max-width: 640px) {
+  .travel-hoverbar { min-height: 2.2rem; }
+  .travel-hover { white-space: normal; }
+  .travel-side:has(.travel-dest) .travel-detail { order: -1; }
+  .travel-detail:has(.travel-dest) { background: var(--surface-2); border: 1px solid var(--border-strong); padding: 0.75rem; }
+}

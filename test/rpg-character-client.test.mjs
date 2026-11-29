@@ -15,17 +15,16 @@ const roll = (className, extra = {}) => {
 
 function toAttributes(d) {
   d.race = 'Khajiit'; assert.ok(d.next());
-  d.gender = 'Male'; assert.ok(d.next());
+  d.gender = 'Male'; d.faceIndex = 7; assert.ok(d.next());
   d.chooseClass('Acrobat'); assert.ok(d.next());
   assert.equal(d.step, 'biography'); assert.ok(d.next());
   d.name = "J'zargo"; assert.ok(d.next());
-  d.faceIndex = 7; assert.ok(d.next());
   assert.equal(d.step, 'attributes');
 }
 
 test('steps gate on their own problems and cannot be skipped', () => {
   const d = new CharacterDraft('Guest');
-  assert.deepEqual(STEPS, ['race', 'gender', 'class', 'biography', 'name', 'face', 'attributes', 'skills', 'reflexes', 'summary']);
+  assert.deepEqual(STEPS, ['race', 'appearance', 'class', 'biography', 'name', 'attributes', 'skills', 'reflexes', 'summary']);
   assert.equal(d.next(), false);
   assert.equal(d.stepProblem(), 'Choose a race.');
   assert.equal(d.goTo('summary'), false);
@@ -92,6 +91,51 @@ test('stale or foreign rolls are ignored; a reroll resets working values', () =>
   assert.equal(d.attributes.Luck, r1.attributeBase.Luck, 'a new roll resets spending');
   d.chooseClass('Bard');
   assert.equal(d.roll, null, 'changing class drops the roll');
+});
+
+test('review edits return directly or revisit choices invalidated by a new class', () => {
+  const d = new CharacterDraft('Guest');
+  toAttributes(d);
+  const original = roll('Acrobat');
+  d.syncRoll(original);
+  d.autoDistribute();
+  assert.ok(d.goTo('summary'));
+  assert.ok(d.editFromReview('name'));
+  d.name = 'Alys_2';
+  assert.ok(d.next());
+  assert.equal(d.step, 'summary');
+  assert.equal(d.editingReview, false);
+  assert.ok(d.editFromReview('class'));
+  d.chooseClass('Warrior');
+  assert.ok(d.next());
+  assert.equal(d.step, 'attributes');
+  d.syncRoll(original);
+  assert.equal(d.roll, null);
+  d.syncRoll(roll('Warrior'));
+  d.autoDistribute('attributes');
+  assert.ok(d.next());
+  assert.equal(d.step, 'skills');
+  d.autoDistribute('skills');
+  assert.ok(d.next());
+  assert.equal(d.step, 'summary');
+  assert.equal(d.createRequest().name, 'Alys_2');
+});
+
+test('undo restores only the auto-allocated pool', () => {
+  const d = new CharacterDraft('Guest');
+  toAttributes(d);
+  d.syncRoll(roll('Acrobat'));
+  d.attributeUp('Speed');
+  const attributes = { ...d.attributes };
+  d.autoDistribute('attributes');
+  assert.equal(d.attributePoolLeft(), 0);
+  d.undoAllocation('attributes');
+  assert.deepEqual(d.attributes, attributes);
+  d.autoDistribute('primary');
+  d.autoDistribute('major');
+  d.undoAllocation('primary');
+  assert.equal(d.skillPoolLeft('primary'), R.SKILL_GROUP_POOL);
+  assert.equal(d.skillPoolLeft('major'), 0);
 });
 
 test('custom class builder cycles skills, conserves the 400 attribute total and prices abilities', () => {

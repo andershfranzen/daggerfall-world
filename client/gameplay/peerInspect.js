@@ -703,14 +703,14 @@ export function install(api) {
 
     const nodes = [
       el('p', { class: 'pi-live', role: 'status', 'aria-live': 'polite', text: ui.status }),
-      renderSelector(peers, peer),
+      peers.length || !peer ? renderSelector(peers, peer) : null,
     ];
 
     if (!peer) {
       if (peers.length) {
         nodes.push(el('p', { class: 'pi-note', text: 'Select a traveller above to inspect their classic figure and visible gear.' }));
       }
-      root.replaceChildren(...nodes);
+      root.replaceChildren(...nodes.filter(Boolean));
       return;
     }
 
@@ -736,6 +736,7 @@ export function install(api) {
 
     // Right column: Identity header + Visible Attire & Arms + Quick Actions
     const identityLine = [
+      peer.across ? 'Elsewhere' : 'Nearby',
       level != null ? `Level ${level}` : null,
       ch.race,
       ch.gender,
@@ -758,11 +759,7 @@ export function install(api) {
     const gearItems = PUBLIC_GEAR_ROWS.map((row) => {
       const equipped = formatSlotValue(rpg, row.slots);
       const isHit = ui.highlightedSlot && row.slots.includes(ui.highlightedSlot);
-      if (!equipped.length) {
-        return el('li', { class: 'pi-gear-row pi-gear-empty', 'data-slot': row.key },
-          el('span', { class: 'pi-gear-slot', text: row.label }),
-          el('span', { class: 'pi-gear-val pi-muted', text: '—' }));
-      }
+      if (!equipped.length) return null;
       return el('li', { class: `pi-gear-row${isHit ? ' is-highlighted' : ''}`, 'data-slot': row.key },
         el('span', { class: 'pi-gear-slot', text: row.label }),
         el('span', { class: 'pi-gear-val' },
@@ -777,7 +774,8 @@ export function install(api) {
 
     const gearSection = el('section', { class: 'pi-gear', 'aria-label': 'Visible Attire & Arms' },
       el('h4', { class: 'pi-section-h', text: 'Visible Attire & Arms' }),
-      el('ul', { class: 'pi-gear-list' }, gearItems));
+      gearItems.some(Boolean) ? el('ul', { class: 'pi-gear-list' }, gearItems)
+        : el('p', { class: 'pi-muted', text: 'No visible equipment.' }));
 
     // Quick Actions
     const nearby = !peer.across;
@@ -834,7 +832,7 @@ export function install(api) {
     const layout = el('div', { class: 'pi-layout' }, dollCol, infoCol);
 
     nodes.push(layout);
-    root.replaceChildren(...nodes);
+    root.replaceChildren(...nodes.filter(Boolean));
 
     // Async render of classic ARENA2 paper doll (or fallback silhouette)
     resolveArtAndPalette().then(({ art, palette }) => {

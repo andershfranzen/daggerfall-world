@@ -5,98 +5,127 @@ import * as R from './rules.js';
 import { STEPS, STEP_TITLES } from './draft.js';
 import { h, keptDetails, button, spinner } from './dom.js';
 import { renderPortrait } from './art.js';
-
-const GENDER_TEXT = {
-  Male: 'Men and women are equal in every attribute and skill. Your choice changes only how you look.',
-  Female: 'Men and women are equal in every attribute and skill. Your choice changes only how you look.',
-};
+import { biogItemKey, SOCIAL_GROUPS } from './classic.js';
+import { cleanPlayerName, nameProblem, PLAYER_NAME_HINT, PLAYER_NAME_LIMIT } from '../../lib/identity.js';
 
 const REFLEX_TEXT = {
-  'Very High': 'Enemies react very quickly. Skills you use improve fastest.',
-  High: 'Enemies react quickly. Skills improve a little faster.',
-  Average: 'The standard pace for combat and learning.',
-  Low: 'Enemies are slower to react. Skills improve a little more slowly.',
-  'Very Low': 'Enemies are slowest to react. Skills improve most slowly.',
+  'Very High': 'Fastest enemy attacks · fastest skill gains',
+  High: 'Faster enemy attacks · faster skill gains',
+  Average: 'Standard enemy attacks · standard skill gains',
+  Low: 'Slower enemy attacks · slower skill gains',
+  'Very Low': 'Slowest enemy attacks · slowest skill gains',
 };
+
+const CLASS_ROLES = {
+  Mage: 'Six schools of magic',
+  Spellsword: 'Melee and spellcasting',
+  Battlemage: 'Attack magic and armor',
+  Sorcerer: 'Spell absorption',
+  Healer: 'Healing and support',
+  Nightblade: 'Stealth and spells',
+  Bard: 'Social skills and magic',
+  Burglar: 'Lockpicking and stealth',
+  Rogue: 'Streetwise swordplay',
+  Acrobat: 'Mobility and evasion',
+  Thief: 'Pickpocketing and stealth',
+  Assassin: 'Ambushes and precision',
+  Monk: 'Unarmed combat',
+  Archer: 'Ranged combat',
+  Ranger: 'Bows and blades',
+  Barbarian: 'Heavy weapons and recovery',
+  Warrior: 'Weapon versatility',
+  Knight: 'Armored melee',
+};
+
+function advance(d, ctl) {
+  if (!d.next()) return;
+  if (d.step === 'attributes' && !d.roll && !d.pending) ctl.roll();
+  ctl.update();
+}
 
 /**
  * @param {HTMLElement} root
  * @param {import('./draft.js').CharacterDraft} d
  * @param {{ update(): void, roll(): void, create(): void, cancel(): void, error: string|null, cfgNotes: Map<string,string> }} ctl
  */
-export function renderWizard(root, d, ctl) {
-  const steps = h('ol', { class: 'cc-steps', 'aria-label': 'Creation steps' },
+export function renderWizard(root, d, ctl, { entering = false } = {}) {
+  const steps = h('ol', { class: 'cc-steps', 'aria-label': 'Character creation steps' },
     STEPS.map((s, i) => h('li', {
       class: s === d.step ? 'is-current' : i < d.stepIndex ? 'is-done' : '',
       'aria-current': s === d.step ? 'step' : null,
     }, h('button', {
-      type: 'button', class: 'cc-step-btn', disabled: i > d.stepIndex,
+      type: 'button', class: 'cc-step-btn', disabled: i >= d.stepIndex,
+      'aria-label': `Step ${i + 1}. ${shortStep(s)}`,
+      'data-focus-key': `creation-step-${s}`,
       onClick: () => { if (d.goTo(s)) ctl.update(); },
-    }, `${i + 1}. ${shortStep(s)}`))),
+    }, h('span', { 'aria-hidden': 'true' }, shortStep(s))))),
   );
 
-  const body = h('div', { class: 'cc-step-body' }, STEP_VIEWS[d.step](d, ctl));
+  const body = h('div', { class: 'cc-step-body', 'data-step': d.step }, h('div', {
+    class: 'cc-step-content',
+    'data-entering': entering || null,
+  }, STEP_VIEWS[d.step](d, ctl)));
   const problem = d.stepProblem();
   const showsProblem = d.step === 'summary' || d.step === 'attributes' || d.step === 'skills' || (d.step === 'class' && d.classMode !== 'list');
-  const message = ctl.error ?? (showsProblem ? problem : null);
+  const message = ctl.error ?? (showsProblem ? problem : null)
+    ?? (d.step === 'summary' ? 'Starting the adventure finalizes these choices for this character.' : null);
   const nav = h('div', { class: 'cc-nav' },
     typeof ctl.leave === 'function' ? button('Back to lobby', () => ctl.leave(), { class: 'btn cc-leave' }) : null,
-    h('span', { class: 'cc-nav-spacer' }),
-    d.stepIndex > 0 ? button('Back', () => { d.back(); ctl.update(); }, { class: 'btn cc-back' }) : null,
-    d.step === 'summary'
-      ? button('Begin your adventure', () => ctl.create(), { class: 'btn btn-primary cc-next cc-begin', disabled: !!problem || ctl.busy })
-      : button('Next', () => {
-        if (d.next()) {
-          if ((d.step === 'attributes') && !d.roll) ctl.roll();
-          ctl.update();
-        }
-      }, { class: 'btn btn-primary cc-next', disabled: !!problem, title: problem ?? '' }),
+    h('p', { class: `cc-problem${ctl.error ? ' is-error' : ''}`, role: 'status' }, message ?? ''),
+    h('div', { class: 'cc-nav-actions' },
+      d.stepIndex > 0 ? button('Back', () => { d.back(); ctl.update(); }, { class: 'btn cc-back' }) : null,
+      d.step === 'summary'
+        ? button('Begin your adventure', () => ctl.create(), { class: 'btn btn-primary cc-next cc-begin', disabled: !!problem || ctl.busy })
+        : button(d.editingReview ? 'Review changes' : 'Next', () => advance(d, ctl),
+          { class: 'btn btn-primary cc-next', disabled: !!problem, title: problem ?? '' })),
   );
 
   root.replaceChildren(
     h('div', { class: 'cc-wizard' },
-      h('header', { class: 'cc-wizard-head' }, h('h2', { tabindex: '-1' }, STEP_TITLES[d.step]), steps),
+      h('header', { class: 'cc-wizard-head' },
+        steps,
+        h('div', { class: 'cc-wizard-heading' },
+          h('h2', { tabindex: '-1' }, STEP_TITLES[d.step]),
+          h('span', { class: 'cc-step-position' }, `Step ${d.stepIndex + 1} of ${STEPS.length}`))),
       body,
-      h('p', { class: `cc-problem${ctl.error ? ' is-error' : ''}`, role: 'status', 'aria-live': 'polite' }, message ?? ''),
-      nav,
+      h('footer', {
+        class: 'cc-wizard-foot',
+        'data-feedback': showsProblem || d.step === 'class' || Boolean(ctl.error),
+      }, nav),
     ),
   );
+  return body;
 }
 
 function shortStep(s) {
-  return { race: 'Race', gender: 'Gender', class: 'Class', biography: 'Biography', name: 'Name', face: 'Face', attributes: 'Attributes', skills: 'Skills', reflexes: 'Reflexes', summary: 'Summary' }[s];
+  return { race: 'Race', appearance: 'Appearance', class: 'Class', biography: 'Biography', name: 'Name', attributes: 'Attributes', skills: 'Skills', reflexes: 'Combat pace', summary: 'Summary' }[s];
 }
 
 // ------------------------------------------------------------------ steps
 
 const STEP_VIEWS = {
-  race(d, ctl) {
-    return h('div', { class: 'cc-choice-grid cc-races', role: 'radiogroup', 'aria-label': 'Race' },
-      R.RACES.map((r) => h('button', {
-        type: 'button', role: 'radio', 'aria-checked': String(d.race === r.name),
-        class: `cc-choice${d.race === r.name ? ' is-selected' : ''}`,
-        onClick: () => { d.race = r.name; ctl.update(); },
-        onDblclick: () => { d.race = r.name; d.next(); ctl.update(); },
-      },
-      renderPortrait({ race: r.name, gender: d.gender ?? 'Male', faceIndex: 0, size: 56 }),
-      h('strong', null, r.name),
-      h('small', null, r.blurb),
-      r.resist.length || r.immune?.length
-        ? h('em', null, [...r.resist.map((x) => `Resists ${x.toLowerCase()}`), ...(r.immune ?? []).map((x) => `Immune to ${x.toLowerCase()}`)].join(' · '))
-        : null)),
-    );
-  },
+  race: racePicker,
 
-  gender(d, ctl) {
-    return h('div', null,
-      h('div', { class: 'cc-choice-row', role: 'radiogroup', 'aria-label': 'Gender' },
-        R.GENDERS.map((g) => h('button', {
-          type: 'button', role: 'radio', 'aria-checked': String(d.gender === g),
-          class: `cc-choice${d.gender === g ? ' is-selected' : ''}`,
-          onClick: () => { d.gender = g; ctl.update(); },
-        }, renderPortrait({ race: d.race, gender: g, faceIndex: 0, size: 72 }), h('strong', null, g)))),
-      h('p', { class: 'cc-note' }, GENDER_TEXT.Male),
-    );
+  appearance(d, ctl) {
+    const gender = d.gender ?? R.GENDERS[0];
+    return h('div', { class: 'cc-appearance' },
+      h('div', { class: 'cc-appearance-controls' },
+        h('div', { class: 'cc-genders', role: 'radiogroup', 'aria-label': 'Gender' },
+          R.GENDERS.map((g) => h('button', {
+            type: 'button', role: 'radio', 'aria-checked': String(d.gender === g),
+            class: `cc-choice${d.gender === g ? ' is-selected' : ''}`,
+            onClick: () => { d.gender = g; ctl.update(); },
+          }, g))),
+        h('div', { class: 'cc-faces', role: 'radiogroup', 'aria-label': 'Face' },
+          Array.from({ length: R.FACE_COUNT }, (_, i) => h('button', {
+            type: 'button', role: 'radio', 'aria-checked': String(!!d.gender && d.faceIndex === i),
+            'aria-label': `${gender} face ${i + 1}`,
+            class: `cc-face${d.gender && d.faceIndex === i ? ' is-selected' : ''}`,
+            onClick: () => { d.gender = gender; d.faceIndex = i; ctl.update(); },
+          }, renderPortrait({ race: d.race, gender, faceIndex: i, size: 40 }))))),
+      h('aside', { class: 'cc-appearance-preview', 'aria-label': 'Portrait preview' },
+        renderPortrait({ race: d.race, gender, faceIndex: d.faceIndex, size: 112 }),
+        h('p', { class: 'cc-note' }, 'Appearance does not affect your stats.')));
   },
 
   class(d, ctl) {
@@ -108,7 +137,9 @@ const STEP_VIEWS = {
     if (d.classMode === 'list') content = classList(d, ctl);
     else if (d.classMode === 'questions') content = questions(d, ctl);
     else content = customBuilder(d, ctl);
-    return h('div', null, tabs, content);
+    return h('div', null,
+      d.editingReview ? h('p', { class: 'cc-note cc-class-review-note' }, 'Changing class resets point allocations and may require a new biography.') : null,
+      tabs, content);
   },
 
   biography(d, ctl) {
@@ -116,40 +147,35 @@ const STEP_VIEWS = {
   },
 
   name(d, ctl) {
+    const preview = h('strong', null, cleanPlayerName(d.name) || 'Your traveller');
     const input = h('input', {
-      type: 'text', id: 'cc-name', class: 'cc-input', 'data-autofocus': true, maxLength: 24, autocomplete: 'off', spellcheck: false, value: d.name,
+      type: 'text', id: 'cc-name', class: 'cc-input', 'data-autofocus': true, maxLength: PLAYER_NAME_LIMIT,
+      'aria-describedby': 'cc-name-help cc-name-error',
+      autocomplete: 'off', spellcheck: false, value: d.name,
       onInput: (e) => {
         d.name = e.target.value;
-        const msg = R.cleanCharacterName(d.name) ? '' : 'Use letters, spaces, apostrophes, periods or hyphens.';
+        const msg = nameProblem(d.name);
+        preview.textContent = cleanPlayerName(d.name) || 'Your traveller';
         e.target.setAttribute('aria-invalid', String(!!msg));
         e.target.closest('.cc-wizard')?.querySelector('.cc-nav .btn-primary')?.toggleAttribute('disabled', !!msg);
         const note = e.target.parentElement.querySelector('.cc-field-note');
-        if (note) note.textContent = msg;
+        if (note) note.textContent = msg === PLAYER_NAME_HINT ? 'Use the naming rules above.' : msg ?? '';
       },
       onKeydown: (e) => {
         if (e.key !== 'Escape') e.stopPropagation(); // keep gameplay shortcuts out of the text field; Esc still closes
-        if (e.key === 'Enter' && d.next()) ctl.update();
+        if (e.key === 'Enter') advance(d, ctl);
       },
     });
-    return h('div', { class: 'cc-field' },
-      h('label', { for: 'cc-name' }, 'What is your name?'),
+    return h('div', { class: 'cc-field cc-name-field' },
+      h('div', { class: 'cc-name-preview' },
+        renderPortrait({ race: d.race, gender: d.gender, faceIndex: d.faceIndex, size: 40 }), preview),
+      h('label', { for: 'cc-name' }, 'Character name'),
       input,
-      h('p', { class: 'cc-field-note', 'aria-live': 'polite' }),
-      h('p', { class: 'cc-note' }, `${d.race} ${d.gender?.toLowerCase()} ${d.career()?.name ?? ''}`),
+      h('p', { class: 'cc-note', id: 'cc-name-help' }, PLAYER_NAME_HINT),
+      h('p', { class: 'cc-field-note', id: 'cc-name-error', 'aria-live': 'polite' }),
     );
   },
 
-  face(d, ctl) {
-    return h('div', null,
-      h('div', { class: 'cc-faces', role: 'radiogroup', 'aria-label': 'Face' },
-        Array.from({ length: R.FACE_COUNT }, (_, i) => h('button', {
-          type: 'button', role: 'radio', 'aria-checked': String(d.faceIndex === i), 'aria-label': `Face ${i + 1}`,
-          class: `cc-face${d.faceIndex === i ? ' is-selected' : ''}`,
-          onClick: () => { d.faceIndex = i; ctl.update(); },
-        }, renderPortrait({ race: d.race, gender: d.gender, faceIndex: i, size: 64 })))),
-      h('p', { class: 'cc-note' }, 'Portraits are read from your own game files and stay on this device.'),
-    );
-  },
 
   attributes(d, ctl) {
     if (!d.roll) {
@@ -159,25 +185,28 @@ const STEP_VIEWS = {
     }
     const left = d.attributePoolLeft();
     const pv = d.preview();
+    const base = R.derivedMaxima(d.roll.attributeBase, d.career());
     const total = R.ATTRIBUTES.reduce((n, a) => n + d.roll.attributeBase[a], 0);
-    return h('div', { class: 'cc-two-col' },
+    return h('div', { class: 'cc-two-col cc-attribute-grid' },
       h('div', { class: 'cc-spins' },
-        R.ATTRIBUTES.map((a) => spinner({
-          label: a, value: d.attributes[a], title: attributeHelp(a),
-          highlight: d.attributes[a] > d.roll.attributeBase[a],
-          canUp: left > 0 && d.attributes[a] < R.MAX_STAT, canDown: d.attributes[a] > d.roll.attributeBase[a],
-          onUp: () => { d.attributeUp(a); ctl.update(); }, onDown: () => { d.attributeDown(a); ctl.update(); },
-        }))),
+        R.ATTRIBUTES.map((a) => h('div', { class: 'cc-allocation-entry' },
+          spinner({
+            label: a, value: d.attributes[a],
+            highlight: d.attributes[a] > d.roll.attributeBase[a],
+            canUp: left > 0 && d.attributes[a] < R.MAX_STAT, canDown: d.attributes[a] > d.roll.attributeBase[a],
+            onUp: () => { d.attributeUp(a); ctl.update(); }, onDown: () => { d.attributeDown(a); ctl.update(); },
+          }), h('p', { class: 'cc-note' }, attributeHelp(a))))),
       h('aside', { class: 'cc-side' },
         h('div', { class: 'cc-pool', 'aria-live': 'polite' }, h('span', null, 'Bonus points'), h('strong', null, String(left))),
         h('p', { class: 'cc-note' }, `Rolled total ${total} plus ${d.roll.bonusPool} bonus points. Roll ${d.roll.rolls}.`),
         pv ? h('dl', { class: 'cc-derived' },
           h('dt', null, 'Health'), h('dd', null, String(pv.maxHealth)),
-          h('dt', null, 'Fatigue'), h('dd', null, String(pv.maxFatigue)),
-          h('dt', null, 'Magicka'), h('dd', null, String(pv.maxMagicka))) : null,
-        h('div', { class: 'cc-row' },
-          button('Reroll', () => ctl.roll(), { disabled: d.pending || ctl.busy }),
-          button('Spend remaining', () => { d.autoDistribute('attributes'); ctl.update(); }, { disabled: left === 0 })),
+          h('dt', null, 'Fatigue'), h('dd', null, statDelta(pv.maxFatigue, base.maxFatigue)),
+          h('dt', null, 'Magicka'), h('dd', null, statDelta(pv.maxMagicka, base.maxMagicka)),
+          h('dt', null, 'Health per level modifier'), h('dd', null,
+            statDelta(R.hitPointsModifier(d.attributes.Endurance), R.hitPointsModifier(d.roll.attributeBase.Endurance)))) : null,
+        allocationActions(d, ctl, 'attributes', left),
+        rerollControls(d, ctl),
       ),
     );
   },
@@ -185,61 +214,131 @@ const STEP_VIEWS = {
   skills(d, ctl) {
     if (!d.roll) return h('p', null, 'Rolling…');
     const career = d.career(); // the server's lists: what create will be validated against
-    const group = (g, field, title) => h('section', { class: 'cc-skill-group' },
-      h('h3', null, title, h('span', { class: 'cc-pool-inline' }, ` ${d.skillPoolLeft(g)} points left`)),
-      career[field].map((s) => spinner({
-        label: s, value: d.skills[s], hint: bonusHint(d, s),
-        highlight: d.skills[s] > d.roll.skillBase[s],
-        canUp: d.skillPoolLeft(g) > 0 && d.skills[s] < R.MAX_SKILL, canDown: d.skills[s] > d.roll.skillBase[s],
-        onUp: () => { d.skillUp(s); ctl.update(); }, onDown: () => { d.skillDown(s); ctl.update(); },
-      })));
+    const group = (g, field, title) => {
+      const left = d.skillPoolLeft(g);
+      return h('section', { class: 'cc-skill-group', 'aria-label': `${title} skills` },
+        h('h3', null, title, h('span', { class: 'cc-pool-inline' }, `${left} points left`)),
+        allocationActions(d, ctl, g, left),
+        career[field].map((s) => {
+          const base = d.roll.skillBase[s];
+          const bonus = d.bioSkillBonus(s);
+          return h('div', { class: 'cc-allocation-entry' },
+            spinner({
+              label: s, value: `${finalSkill(d, s)}%`,
+              highlight: d.skills[s] > base,
+              canUp: left > 0 && d.skills[s] < R.MAX_SKILL, canDown: d.skills[s] > base,
+              onUp: () => { d.skillUp(s); ctl.update(); }, onDown: () => { d.skillDown(s); ctl.update(); },
+            }),
+            h('p', { class: 'cc-note' },
+              `${R.SKILL_ATTRIBUTE[s]} · Base ${base}% · Allocated ${fmt(d.skills[s] - base)}`,
+              bonus ? ` · Biography ${fmt(bonus)}` : ''));
+        }));
+    };
     return h('div', null,
       h('div', { class: 'cc-skill-groups' },
         group('primary', 'primarySkills', 'Primary'),
         group('major', 'majorSkills', 'Major'),
         group('minor', 'minorSkills', 'Minor')),
-      h('div', { class: 'cc-row' }, button('Spend remaining', () => { d.autoDistribute('skills'); ctl.update(); })),
-      h('p', { class: 'cc-note' }, 'You may spend six points in each group. Your level rises as your primary and major skills improve through use.'),
-      d.roll.career?.source === 'cfg' ? h('p', { class: 'cc-note' }, 'Skill groups come from this world\'s class records.') : null,
+      h('p', { class: 'cc-note' }, 'Each group has its own pool. The percentages include biography bonuses.'),
       bioSkillNote(d, career),
     );
   },
 
   reflexes(d, ctl) {
-    return h('div', { class: 'cc-reflexes', role: 'radiogroup', 'aria-label': 'Reflexes' },
+    return h('div', { class: 'cc-reflexes', role: 'radiogroup', 'aria-label': 'Combat pace' },
       R.REFLEXES.map((r) => h('button', {
         type: 'button', role: 'radio', 'aria-checked': String(d.reflexes === r),
         class: `cc-choice cc-choice-wide${d.reflexes === r ? ' is-selected' : ''}`,
         onClick: () => { d.reflexes = r; ctl.update(); },
-      }, h('strong', null, r), h('small', null, REFLEX_TEXT[r]))));
+      }, h('strong', null, r === 'Average' ? 'Average (default)' : r), h('small', null, REFLEX_TEXT[r]))));
   },
 
   summary(d, ctl) {
     const career = d.career();
     const pv = d.preview();
-    return h('div', { class: 'cc-summary' },
+    const edit = (step, label = shortStep(step)) => button(label, () => {
+      if (d.editFromReview(step)) ctl.update();
+    }, { class: 'btn btn-small', 'aria-label': `Edit ${shortStep(step).toLowerCase()}` });
+    const attrs = R.ATTRIBUTES.map((a) => [a, String(d.attributes?.[a] ?? '—')]);
+    const skills = R.groupsOf(career).flatMap(([, list]) => list.map((name) => [name, `${finalSkill(d, name)}%`]));
+    return h('div', { class: 'cc-review' },
       h('div', { class: 'cc-summary-id' },
-        renderPortrait({ race: d.race, gender: d.gender, faceIndex: d.faceIndex, size: 112 }),
+        renderPortrait({ race: d.race, gender: d.gender, faceIndex: d.faceIndex, size: 72 }),
         h('div', null,
-          h('h3', null, R.cleanCharacterName(d.name) ?? ''),
-          h('p', null, `${d.gender} ${d.race} ${career?.name ?? ''}`),
-          h('p', { class: 'cc-note' }, `Reflexes: ${d.reflexes}`),
-          pv ? h('p', { class: 'cc-note' }, `Health ${pv.maxHealth} · Fatigue ${pv.maxFatigue} · Magicka ${pv.maxMagicka}`) : null)),
-      h('table', { class: 'cc-table' },
-        h('tbody', null, R.ATTRIBUTES.map((a) => h('tr', null, h('th', null, a), h('td', null, String(d.attributes?.[a] ?? '—')))))),
-      h('table', { class: 'cc-table' },
-        h('tbody', null, [...career.primarySkills, ...career.majorSkills, ...career.minorSkills].map((s) =>
-          h('tr', null, h('th', null, s), h('td', null, `${finalSkill(d, s)}%`))))),
-      biographySummary(d),
-      h('p', { class: 'cc-note cc-wide' }, 'Creation is permanent. Review your choices before entering the world.'),
+          h('h3', null, cleanPlayerName(d.name) ?? ''),
+          h('p', null, `${d.gender} ${d.race} · ${career.name}`),
+          h('p', { class: 'cc-note' }, `${d.reflexes} combat pace`),
+          pv ? h('p', { class: 'cc-note' }, `Health ${pv.maxHealth} · Fatigue ${pv.maxFatigue} · Magicka ${pv.maxMagicka}`) : null),
+        h('div', { class: 'cc-review-edits' },
+          h('span', { class: 'cc-note' }, 'Edit'), ['name', 'race', 'appearance', 'class', 'reflexes'].map((key) => edit(key)))),
+      h('section', { class: 'cc-summary-group cc-review-rewards' },
+        h('h3', null, 'Biography rewards'), biographyRewards(d, { compact: true }),
+        h('div', { class: 'cc-review-edits' }, edit('biography', 'Edit biography'))),
+      keptDetails('wizard-review-stats', false, { class: 'cc-details cc-wide' }, 'Attributes and skills',
+        h('div', { class: 'cc-two-col cc-review-tables' },
+          reviewTable('Attributes', attrs), reviewTable('Skills', skills))),
+      h('div', { class: 'cc-review-edits cc-wide' }, [edit('attributes', 'Edit attributes'), edit('skills', 'Edit skills')]),
     );
   },
 };
 
+function raceTraits(race) {
+  return [
+    ...race.resist.map((trait) => `Resists ${trait.toLowerCase()}`),
+    ...(race.immune ?? []).map((trait) => `Immune to ${trait.toLowerCase()}`),
+  ];
+}
+
+function racePicker(d, ctl) {
+  const selected = R.RACES.find((race) => race.name === d.race);
+  const initial = selected ?? R.RACES[0];
+  const gender = d.gender ?? 'Male';
+  const portrait = h('div', { class: 'cc-race-preview-portrait', 'aria-hidden': 'true' });
+  const stateLabel = h('span', { class: 'cc-race-state' });
+  const profiles = new Map(R.RACES.map((race) => {
+    const traits = raceTraits(race);
+    return [race.name, h('div', { class: 'cc-race-profile' },
+      h('h3', null, race.name),
+      h('p', null, race.blurb),
+      traits.length ? h('ul', { class: 'cc-race-traits' }, traits.map((trait) => h('li', null, trait))) : null)];
+  }));
+  const preview = h('aside', { class: 'cc-race-preview', 'aria-label': 'Race details' },
+    stateLabel, portrait, h('div', { class: 'cc-race-preview-info' }, [...profiles.values()]));
+  function showRace(race) {
+    if (preview.dataset.race === race.name) return;
+    profiles.get(preview.dataset.race)?.removeAttribute('data-visible');
+    preview.dataset.race = race.name;
+    stateLabel.textContent = selected === race ? 'Selected race' : 'Preview';
+    profiles.get(race.name).setAttribute('data-visible', '');
+    portrait.replaceChildren(renderPortrait({ race: race.name, gender, size: 112 }));
+  }
+  showRace(initial);
+
+  return h('div', { class: 'cc-race-picker' },
+    h('div', {
+      class: 'cc-races', role: 'radiogroup', 'aria-label': 'Race',
+      onPointerleave: () => showRace(selected ?? R.RACES.find((race) => race.name === document.activeElement?.dataset.race) ?? initial),
+    }, R.RACES.map((race) => h('button', {
+      type: 'button', class: 'cc-race-tile', role: 'radio', 'aria-checked': String(selected === race),
+      'aria-label': race.name,
+      'aria-description': [race.blurb, ...raceTraits(race)].join(' '),
+      'data-race': race.name,
+      'data-focus-key': `race-${race.id}`,
+      onFocus: () => showRace(race),
+      onPointerenter: (event) => { if (event.pointerType === 'mouse') showRace(race); },
+      onClick: () => { d.race = race.name; ctl.update(); },
+    },
+    h('span', { class: 'cc-race-tile-portrait', 'aria-hidden': 'true' }, renderPortrait({ race: race.name, gender, size: 40 })),
+    h('span', { class: 'cc-race-tile-copy' }, h('strong', null, race.name),
+      raceTraits(race).length ? h('small', null, raceTraits(race).join(' · ')) : null)))),
+    preview,
+  );
+}
+
 function attributeHelp(a) {
   return {
-    Strength: 'Damage and carrying capacity.',
-    Intelligence: 'Spell points.',
+    Strength: 'Fatigue, damage and carrying capacity.',
+    Intelligence: 'Magicka scaled by your class.',
     Willpower: 'Resistance to magic.',
     Agility: 'Chance to hit.',
     Endurance: 'Health gained per level and fatigue.',
@@ -249,39 +348,85 @@ function attributeHelp(a) {
   }[a];
 }
 
+function statDelta(value, base) {
+  const delta = value - base;
+  return [String(value), delta ? h('small', { class: 'cc-stat-delta' }, ` ${fmt(delta)}`) : null];
+}
+
+function allocationActions(d, ctl, group, left) {
+  const canUndo = d.allocationUndo.has(group);
+  return h('div', { class: 'cc-allocation-actions' },
+    button(canUndo ? 'Undo auto-allocation' : 'Auto-allocate', () => {
+      if (canUndo) d.undoAllocation(group);
+      else d.autoDistribute(group);
+      ctl.update();
+    }, { class: 'btn btn-small', disabled: !canUndo && left <= 0 }));
+}
+
+function rerollControls(d, ctl) {
+  return h('div', { class: 'cc-reroll', 'data-confirm': d.confirmReroll },
+    h('p', { class: 'cc-note' }, 'Rerolling replaces both rolls and clears your allocations.'),
+    h('div', { class: 'cc-allocation-actions' },
+      button(d.confirmReroll ? 'Confirm reroll' : 'Reroll', () => {
+        if (d.confirmReroll) {
+          d.confirmReroll = false;
+          ctl.roll();
+        } else {
+          d.confirmReroll = true;
+          ctl.update();
+        }
+      }, { class: 'btn btn-small', disabled: d.pending || ctl.busy }),
+      button('Cancel', () => { d.confirmReroll = false; ctl.update(); }, { class: 'btn btn-small cc-cancel-reroll' })));
+}
+
+function reviewTable(label, rows) {
+  return h('section', null, h('h3', null, label),
+    h('table', { class: 'cc-table', 'aria-label': label },
+      h('tbody', null, rows.map(([name, value]) =>
+        h('tr', null, h('th', { scope: 'row' }, name), h('td', null, value))))));
+}
+
 function classList(d, ctl) {
   const groups = ['Magic', 'Mixed', 'Stealth', 'Combat'];
   const selected = d.className ? d.career() : null;
-  return h('div', { class: 'cc-two-col' },
+  const choose = (name) => { d.chooseClass(name); ctl.update(); };
+  return h('div', { class: 'cc-two-col cc-class-picker' },
+    h('label', { class: 'cc-class-select' }, 'Class',
+      h('select', { class: 'cc-input', onChange: (e) => choose(e.target.value) },
+        h('option', { value: '', disabled: true, selected: !selected }, 'Choose a class'),
+        groups.map((g) => h('optgroup', { label: g }, R.CLASSES.filter((c) => c.group === g)
+          .map((c) => h('option', { value: c.name, selected: c.name === selected?.name }, `${c.name} · ${CLASS_ROLES[c.name]}`)))))),
     h('div', { class: 'cc-class-list', role: 'listbox', 'aria-label': 'Classes' },
       groups.map((g) => h('div', { class: 'cc-class-group' },
         h('h3', null, g),
         R.CLASSES.filter((c) => c.group === g).map((c) => h('button', {
           type: 'button', role: 'option', 'aria-selected': String(d.className === c.name),
+          'aria-label': c.name, title: c.blurb,
           class: `cc-class${d.className === c.name ? ' is-selected' : ''}`,
-          onClick: () => { d.chooseClass(c.name); ctl.update(); },
-          onDblclick: () => { d.chooseClass(c.name); d.next(); ctl.update(); },
-        }, c.name)))),
+          onClick: () => choose(c.name),
+        }, h('strong', null, c.name), h('small', null, CLASS_ROLES[c.name]))))),
     ),
     selected ? classCard(selected, ctl.cfgNotes?.get(selected.name), d.classDescription(selected.name)) : h('p', { class: 'cc-note' }, 'Select a class to see its skills.'),
   );
 }
 
 export function classCard(c, note, classicText = null) {
+  const restrictions = c.disadvantages.map(R.describeAbility);
+  const manual = classicText ? reflow(classicText).replace(/\s*Do you wish your character to be[^?]*\?\s*$/i, '').trim() : '';
   return h('aside', { class: 'cc-class-card' },
     h('h3', null, c.name),
-    classicText ? h('p', { class: 'cc-classic-text' }, reflow(classicText)) : h('p', null, c.blurb),
+    h('p', null, c.blurb),
+    restrictions.length ? h('p', { class: 'cc-note' }, restrictions.slice(0, 2).join(' · ')) : null,
     h('dl', { class: 'cc-derived' },
       h('dt', null, 'Health per level'), h('dd', null, String(c.hitPointsPerLevel)),
       h('dt', null, 'Magicka'), h('dd', null, `${c.spellPointMultiplier}× INT`),
-      h('dt', null, 'Advancement'), h('dd', null, `${c.advancementMultiplier}×`)),
-    skillLine('Primary', c.primarySkills),
-    skillLine('Major', c.majorSkills),
-    skillLine('Minor', c.minorSkills),
-    [...c.advantages, ...c.disadvantages].length
-      ? h('p', { class: 'cc-note' }, [...c.advantages, ...c.disadvantages].map(R.describeAbility).join(' · '))
-      : null,
-    note ? h('p', { class: 'cc-note cc-cfg-note' }, note) : null,
+      h('dt', null, 'Skill practice required'), h('dd', null, `${c.advancementMultiplier}× standard`)),
+    keptDetails('wizard-class-details', false, { class: 'cc-details' }, 'Skills and traits',
+      skillLine('Primary', c.primarySkills), skillLine('Major', c.majorSkills), skillLine('Minor', c.minorSkills),
+      [...c.advantages, ...c.disadvantages].length
+        ? h('p', { class: 'cc-note' }, [...c.advantages, ...c.disadvantages].map(R.describeAbility).join(' · ')) : null,
+      manual ? h('p', { class: 'cc-note cc-classic-text' }, manual) : null,
+      note ? h('p', { class: 'cc-note cc-cfg-note' }, note) : null),
   );
 }
 
@@ -342,12 +487,12 @@ function biographyView(d, ctl) {
   const b = d.biog();
   if (!d.bioMode) {
     return h('div', { class: 'cc-bio-choose' },
-      h('p', null, `Twelve questions shape your ${d.career()?.name ?? ''}'s past: starting skills, equipment, gold and how the people of the Iliac Bay regard you.`),
+      h('p', null, 'Your background can change starting skills, gold, gear and reputation.'),
       h('div', { class: 'cc-choice-row' },
+        h('button', { type: 'button', class: 'cc-choice is-primary', 'data-focus-key': 'bio-random', onClick: () => { d.chooseBioMode('random'); ctl.update(); } },
+          h('strong', null, 'Let fate decide'), h('small', null, 'Roll a background and review the rewards.')),
         h('button', { type: 'button', class: 'cc-choice', 'data-focus-key': 'bio-answer', onClick: () => { d.chooseBioMode('answer'); ctl.update(); } },
-          h('strong', null, 'Answer the questions'), h('small', null, 'Choose each answer yourself.')),
-        h('button', { type: 'button', class: 'cc-choice', 'data-focus-key': 'bio-random', onClick: () => { d.chooseBioMode('random'); ctl.update(); } },
-          h('strong', null, 'Let fate decide'), h('small', null, 'Answers are chosen at random, as in the classic game.'))),
+          h('strong', null, 'Answer the questions'), h('small', null, `Shape your past in ${b.questions.length} choices.`))),
     );
   }
   const q = d.bioQuestion();
@@ -371,7 +516,10 @@ function biographyView(d, ctl) {
     );
   }
   return h('div', { class: 'cc-bio-done' },
-    biographySummary(d, { full: true }),
+    h('h3', null, 'Biography rewards'),
+    biographyRewards(d),
+    keptDetails('wizard-story', false, { class: 'cc-details' }, 'Read your story',
+      h('div', { class: 'cc-backstory cc-classic-text' }, d.backstory().filter(Boolean).map((line) => h('p', null, line)))),
     h('div', { class: 'cc-row' },
       button('Answer again', () => { d.chooseBioMode('answer'); ctl.update(); }),
       button('Let fate decide again', () => { d.chooseBioMode('random'); ctl.update(); })),
@@ -380,28 +528,39 @@ function biographyView(d, ctl) {
 
 const fmt = (n) => (n > 0 ? `+${n}` : String(n));
 
-function biographySummary(d, { full = false } = {}) {
+function biographyRewards(d, { compact = false } = {}) {
   const dg = d.bioDigest();
   if (!dg) {
-    return d.serverBiography && !d.biog() ? h('p', { class: 'cc-note cc-wide' }, 'Biography: chosen at random by the world when you begin.') : null;
+    return h('p', { class: 'cc-note' }, d.serverBiography ? 'Your background is rolled when you begin.' : 'Standard background.');
   }
   const skills = Object.entries(dg.skills).filter(([, v]) => v);
   const reps = dg.socialGroups.map((v, i) => [v, i]).filter(([v]) => v);
-  const story = full ? d.backstory() : [];
-  return h('section', { class: 'cc-bio-summary cc-wide' },
-    h('h3', null, 'Biography'),
-    skills.length ? h('p', null, h('strong', null, 'Skills: '), skills.map(([k, v]) => `${k} ${fmt(v)}`).join(', ')) : null,
-    reps.length ? h('p', null, h('strong', null, 'Reputation: '), reps.map(([v, i]) => `${['Commoners', 'Merchants', 'Scholars', 'Nobility', 'Underworld'][i]} ${v > 0 ? 'higher' : 'lower'}`).join(', ')) : null,
-    dg.gold ? h('p', null, h('strong', null, 'Gold: '), String(dg.gold)) : null,
-    dg.items.length ? h('p', null, h('strong', null, 'Starting items: '), `${dg.items.length} from your past (given when you begin)`) : null,
-    story.length ? keptDetails('wizard-story', true, { class: 'cc-details' }, 'Your story',
-      h('div', { class: 'cc-backstory cc-classic-text' }, story.map((l) => (l ? h('p', null, l) : null)))) : null,
-  );
+  const items = new Map();
+  for (const item of dg.items) {
+    const key = biogItemKey(item);
+    const name = Object.hasOwn(d.biographyItemNames, key) ? d.biographyItemNames[key] : 'Unlisted item';
+    if (!name) continue;
+    items.set(name, (items.get(name) ?? 0) + 1);
+  }
+  const rewards = [
+    ['Gold', dg.gold > 0 && String(dg.gold)],
+    ['Gear', [...items].map(([name, qty]) => qty > 1 ? `${qty} × ${name}` : name).join(', ')],
+  ].filter(([, value]) => value);
+  const effects = [
+    ['Skills', skills.map(([k, v]) => `${k} ${fmt(v)}`).join(', ')],
+    ['Reputation', reps.map(([v, i]) => `${SOCIAL_GROUPS[i]} ${fmt(v)}`).join(', ')],
+  ].filter(([, value]) => value);
+  if (!rewards.length && !effects.length) return h('p', { class: 'cc-note' }, 'This background adds no starting bonuses.');
+  if (!compact) return rewardList([...rewards, ...effects]);
+  return [
+    rewards.length ? rewardList(rewards) : null,
+    effects.length ? keptDetails('wizard-review-biography', false, { class: 'cc-details' },
+      'Skill and reputation changes', rewardList(effects)) : null,
+  ];
 }
 
-function bonusHint(d, s) {
-  const b = d.bioSkillBonus(s);
-  return b ? fmt(b) : R.ATTRIBUTE_ABBR[R.SKILL_ATTRIBUTE[s]];
+function rewardList(rows) {
+  return h('dl', { class: 'cc-bio-rewards' }, rows.map(([label, value]) => [h('dt', null, label), h('dd', null, value)]));
 }
 
 function finalSkill(d, s) {
@@ -413,8 +572,9 @@ function bioSkillNote(d, career) {
   const dg = d.bioDigest();
   if (!dg) return null;
   const outside = Object.entries(dg.skills).filter(([k, v]) => v && !R.skillGroupOf(career, k));
-  return h('p', { class: 'cc-note' }, 'Numbers marked + are biography bonuses, added when you begin.',
-    outside.length ? ` Also: ${outside.map(([k, v]) => `${k} ${fmt(v)}`).join(', ')}.` : '');
+  return outside.length
+    ? h('p', { class: 'cc-note' }, `Other biography bonuses: ${outside.map(([k, v]) => `${k} ${fmt(v)}`).join(', ')}.`)
+    : null;
 }
 
 function customBuilder(d, ctl) {

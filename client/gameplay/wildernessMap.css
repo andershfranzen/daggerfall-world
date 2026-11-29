@@ -64,6 +64,8 @@
   .wld-site { grid-template-columns: minmax(0, 1fr) auto; }
   .wld-tag, .wld-dir { display: none; }
   .wld-dist { grid-column: 1; grid-row: 2; text-align: left; }
-  .wld-site .wld-btn { grid-column: 2; grid-row: 1 / span 2; }
+  .wld-site .wld-actions { grid-column: 2; grid-row: 1 / span 2; }
 }
 .wld-new { color: var(--wld-ok); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+
+.wld-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: end; }

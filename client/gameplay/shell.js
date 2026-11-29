@@ -317,12 +317,12 @@ export function groupPanels(list) {
 // The live menu: seven top-level categories along the top bar, each with sub-tabs for its pages.
 // PANEL_GROUPS above stays for callers (and tests) that still want the rail order.
 export const MENU_CATEGORIES = Object.freeze([
-  { id: 'character', title: 'Character', key: 'KeyC', panels: ['character', 'professions', 'health', 'law', 'property', 'homes'] },
+  { id: 'character', title: 'Character', key: 'KeyC', panels: ['character', 'professions', 'health', 'survival', 'wardrobe', 'law', 'property', 'homes'] },
   { id: 'inventory', title: 'Inventory', key: 'KeyI', panels: ['inventory'] },
   { id: 'magic', title: 'Magic', key: 'KeyB', panels: ['spellbook'] },
   { id: 'journal', title: 'Journal', key: 'KeyJ', panels: ['journal', 'notebook', 'admiralty'] },
   { id: 'maps', title: 'Maps', key: 'KeyM', panels: ['map', 'automap', 'wilderness', 'places', 'sailing', 'seaChart'] },
-  { id: 'social', title: 'Social', key: 'KeyO', panels: ['party', 'guilds', 'townServices'] },
+  { id: 'social', title: 'Social', key: 'KeyO', panels: ['party', 'delves', 'partyQuests', 'guilds', 'hiscores', 'inspect', 'townServices'] },
   { id: 'system', title: 'System', key: 'F10', panels: ['settings', 'audio', 'graphics', 'rest', 'help'] },
 ].map((c) => Object.freeze({ ...c, panels: Object.freeze(c.panels) })));
 /** Pages opened by the world (a shop counter, a conversation, market board, crafting station, arena/co-op), never listed in the menu tabs. */
@@ -406,7 +406,7 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'button:not([disabled]):not([tabindex="-1"]), summary, [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
 const focusables = (root) => [...root.querySelectorAll(FOCUSABLE)].filter(visible);
 const isTextField = (el) => el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|reset|color|file|image)$/i.test(el.type || 'text'));
@@ -469,16 +469,18 @@ export function createShell({ api, input, actions, settings }) {
   const ui = {
     menu: $('game-menu'), topbar: $('game-menu')?.querySelector?.('.menu-topbar') ?? null,
     tabs: $('menu-tabs'), subtabs: $('menu-subtabs'), title: $('menu-title'), panel: $('menu-panel'),
-    close: $('menu-close'), hint: $('menu-hint'),
-    vitals: $('hud-vitals'), breath: $('hud-breath'), target: $('hud-target'), toasts: $('hud-toasts'), bar: $('hud-bar'),
+    close: $('menu-close'), back: $('menu-back'), hint: $('menu-hint'),
+    vitals: $('hud-vitals'), breath: $('hud-breath'), target: $('hud-target'), toasts: $('hud-toasts'), notices: $('menu-notices'), bar: $('hud-bar'),
     readyBtn: $('hud-ready-btn'), menuBtn: $('hud-menu-btn'), helpDl: $('hud-help-list'),
     useBtn: $('hud-use-btn'),
   };
   let open = null;
   let openKey = null; // watchKey of the open panel at its last render
   let returnFocus = null;
+  const pageTrail = [];
   let rebinding = null; // { kind: 'action' | 'move', action: string } awaiting a key
   let hudEditMode = false;
+  const panelScroll = new Map();
   const lastInCategory = new Map(); // category id → page id last opened there
   const dialogue = []; // recent interaction lines {who, text, at}
 
@@ -629,12 +631,14 @@ export function createShell({ api, input, actions, settings }) {
   api._dialogue = dialogue;
   api._shellContext = {
     settings,
+    settingsSection: 'controls',
     apply: () => { saveSettings(settings); applySettings(); renderTabs(); updateBar(); updateHelp(); updateTarget(); renderPanel(); api.emit('settingsChanged', settings); },
     startRebind: (action, kind = 'action') => { rebinding = { kind, action }; },
     isHudEditMode: () => hudEditMode,
     setHudEditMode: (on) => { hudEditMode = !!on; syncHudEditMode(); renderPanel(); },
     resetHudLayout: () => { settings.hudLayout = {}; saveSettings(settings); applyHudLayout(); renderPanel(); },
     leave: () => { closePanel({ force: true }); actions.leave?.(); },
+    switchCharacter: () => { closePanel({ force: true }); actions.switchCharacter?.(); },
   };
 
   const isWizardLocked = () => ui.menu.dataset.wizard === 'true' || api.state?.character?.character?.created === false;
@@ -658,17 +662,16 @@ export function createShell({ api, input, actions, settings }) {
       }, h('span', { class: 'menu-tab-name', text: t(`menu.${c.id}`, null, { fallback: c.title }) }), code ? h('kbd', { text: keyLabel(code) }) : null);
     }));
 
-    // Sub-tabs: the pages of the open category, or a lone marker for a page the world opened.
-    const contextual = open && !current ? api.getPanel(open) : null;
-    const subs = current ? (current.pages.length > 1 ? current.pages : []) : contextual ? [contextual] : [];
+    // Keep one reserved row, with shortcuts only when there's more than one page.
+    const contextual = Boolean(open && !current);
+    const subs = current?.pages.length > 1 ? current.pages : [];
     ui.subtabs.replaceChildren(...subs.map((p) => h('button', {
       type: 'button', role: 'tab', id: `menu-tab-${p.id}`, class: 'menu-subtab',
       'aria-selected': String(p.id === open), 'aria-controls': 'menu-panel',
-      tabindex: p.id === open ? '0' : '-1', dataset: { panel: p.id, contextual: contextual ? 'true' : null },
+      tabindex: p.id === open ? '0' : '-1', dataset: { panel: p.id },
       onclick: () => openPanel(p.id),
     }, h('span', { class: 'menu-tab-name', text: p.title }))));
-    ui.subtabs.hidden = !subs.length;
-    ui.subtabs.dataset.contextual = contextual ? 'true' : 'false';
+    ui.subtabs.setAttribute('aria-hidden', String(!subs.length));
     ui.menu.dataset.category = current?.id ?? (contextual ? 'contextual' : '');
 
     for (const strip of [ui.tabs, ui.subtabs]) {
@@ -702,38 +705,54 @@ export function createShell({ api, input, actions, settings }) {
     const p = api.getPanel(open);
     if (!p) return;
     const fkey = keepFocus ? focusKey(document.activeElement, ui.panel) : null;
-    const scroll = ui.panel.scrollTop;
+    const scroll = keepFocus ? ui.panel.scrollTop : panelScroll.get(open) ?? 0;
     const edited = keepFocus ? editedFields(ui.panel) : [];
+    const disclosures = new Map();
+    const disclosureKey = (element, index) => element.id || `${index}:${element.querySelector('summary')?.textContent.trim()}`;
+    if (keepFocus) ui.panel.querySelectorAll('details').forEach((element, index) => disclosures.set(disclosureKey(element, index), element.open));
     openKey = watchKey(p, api.state);
     ui.title.textContent = p.title;
+    ui.title.title = p.title;
     const tab = selectedTab();
     if (tab) ui.panel.setAttribute('aria-labelledby', tab.id); else ui.panel.removeAttribute('aria-labelledby');
     ui.panel.dataset.panel = p.id;
     const body = h('div', { class: `panel-body panel-${p.id}` });
+    ui.panel.replaceChildren(body);
     try {
       p.render(body, api);
     } catch (err) {
       console.error(`[gameplay] panel ${p.id} failed:`, err);
       body.replaceChildren(h('p', { class: 'menu-error', role: 'alert', text: `This page could not be drawn: ${err.message}` }));
     }
-    ui.panel.replaceChildren(body);
     // Character creation is a mandatory focused dialog: hide tabs and close controls until finished.
     const inWizard = Boolean(body.querySelector('.cc-wizard') || body.classList.contains('cc-wizard') || api.state?.character?.character?.created === false);
     if (inWizard) ui.menu.dataset.wizard = 'true';
     else delete ui.menu.dataset.wizard;
     if (ui.topbar) ui.topbar.hidden = inWizard;
     if (ui.hint) ui.hint.hidden = inWizard;
+    if (ui.back) ui.back.hidden = inWizard || !pageTrail.length;
     ui.close.hidden = inWizard;
     ui.close.disabled = inWizard;
     restoreEdited(edited, ui.panel);
+    if (disclosures.size) ui.panel.querySelectorAll('details').forEach((element, index) => {
+      const key = disclosureKey(element, index);
+      if (disclosures.has(key)) element.open = disclosures.get(key);
+    });
     ui.panel.scrollTop = scroll;
     if (fkey) restoreFocus(fkey, ui.panel);
   }
 
-  function openPanel(id, detail) {
+  function openPanel(id, detail, { back = false } = {}) {
     if (isWizardLocked() && id !== 'character') return;
     const first = !open;
     if (first) returnFocus = document.activeElement;
+    else panelScroll.set(open, ui.panel.scrollTop);
+    if (!back && open !== id) {
+      if (open && (CONTEXTUAL.has(id) || id === 'inspect' || id === 'seaChart' || detail?.site)) pageTrail.push(open);
+      else pageTrail.length = 0;
+    }
+    if (ui.back) ui.back.hidden = pageTrail.length === 0;
+    if (open !== id) ui.notices?.replaceChildren();
     open = id;
     const cat = CATEGORY_OF.get(id) ?? (CONTEXTUAL.has(id) ? null : categoryFor(menuLayout(api.panels()), id)?.id);
     if (cat) lastInCategory.set(cat, id);
@@ -756,6 +775,10 @@ export function createShell({ api, input, actions, settings }) {
     if (!open) return;
     if (!force && isWizardLocked()) return;
     const was = open;
+    panelScroll.set(was, ui.panel.scrollTop);
+    pageTrail.length = 0;
+    if (ui.back) ui.back.hidden = true;
+    ui.notices?.replaceChildren();
     open = null;
     rebinding = null;
     api._setModal(false);
@@ -782,6 +805,18 @@ export function createShell({ api, input, actions, settings }) {
     panelsChanged: () => { if (open) renderTabs(); updateBar(); updateHelp(); },
   });
 
+  api.on('characterChange', () => panelScroll.clear());
+  api.on('panelDetail', ({ id, detail }) => {
+    if (id !== 'settings' || !detail?.section) return;
+    api._shellContext.settingsSection = detail.section;
+    ui.panel.scrollTop = 0;
+    renderPanel();
+  });
+
+  ui.back?.addEventListener('click', () => {
+    const previous = pageTrail.pop();
+    if (previous) openPanel(previous, undefined, { back: true });
+  });
   ui.close.addEventListener('click', () => closePanel());
   ui.menu.addEventListener('pointerdown', (e) => { if (e.target === ui.menu) closePanel(); });
 
@@ -932,8 +967,13 @@ export function createShell({ api, input, actions, settings }) {
       attrs.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); li.remove(); onclick(); } };
     }
     const li = h('li', attrs, icons, text);
-    ui.toasts.append(li);
-    while (ui.toasts.children.length > 4) ui.toasts.firstElementChild.remove();
+    const list = open && !isWizardLocked() && ui.notices ? ui.notices : ui.toasts;
+    if (list === ui.notices) list.replaceChildren(li);
+    else {
+      if (!onclick && list.lastElementChild?.textContent === text) return;
+      list.append(li);
+      while (list.children.length > 4) list.firstElementChild.remove();
+    }
     setTimeout(() => { li.classList.add('toast-out'); setTimeout(() => li.remove(), 400); }, ttl);
   }
 
@@ -942,27 +982,26 @@ export function createShell({ api, input, actions, settings }) {
     const b = settings.bindings;
     const mb = settings.moveBindings || DEFAULT_MOVE_BINDINGS;
     const keys = (...codes) => codes.filter(Boolean).map(keyLabel).join(' ');
-    const rows = [
+    const gp = settings.gamepad.buttons;
+    const touch = settings.touchControls || globalThis.matchMedia?.('(pointer: coarse)').matches;
+    const rows = document.body.hasAttribute('data-gamepad') ? [
+      ['Left stick', 'Move'],
+      ['Right stick', 'Look'],
+      [GAMEPAD_BUTTON_NAMES[gp.interact], 'Talk, use or loot'],
+      [GAMEPAD_BUTTON_NAMES[gp.attack], 'Attack'],
+      [GAMEPAD_BUTTON_NAMES[gp.menu], 'Open menu'],
+    ] : touch ? [
+      ['Left pad', 'Move'],
+      ['Drag view', 'Look'],
+      ['Use', 'Talk, use or loot'],
+      ['Attack', 'Draw weapon or attack'],
+      ['Menu', 'Open menus'],
+    ] : [
       [keys(mb.moveForward, mb.strafeLeft, mb.moveBack, mb.strafeRight), 'Move'],
-      [`${keys(mb.turnLeft, mb.turnRight)} · ${keys(mb.turnLeftAlt, mb.turnRightAlt)}`, 'Turn'],
-      [keys(mb.lookUp, mb.lookDown), 'Look up / down'],
-      ['Click view', 'Capture mouse to look · Esc releases'], ['Touch drag', 'Look'],
-      [`${keys(b.run)} · ${keys(b.slow)}`, 'Run · walk slowly (hold)'],
-      [keys(b.jump), 'Jump · swim up'], [keys(b.crouch), 'Crouch · dive'],
-      ['Hold W into a wall (or jump)', 'Climb'],
-      [keys(b.ready), 'Ready / sheathe weapon'],
-      [`${keys(b.attack)} · Click`, 'Attack'], ['Right-drag', 'Directional strike'],
-      ['1 – 8', 'Quickslots (weapons & consumables)'],
-      [keys(b.interact), 'Talk · use · loot'],
-      [keys(b.modeSteal, b.modeGrab, b.modeInfo, b.modeTalk), 'Steal · Grab · Info · Talk mode'],
-      ...(api.getPanel('spellbook')?.builtin === false ? [['V', 'Cast readied spell']] : []),
-      [keys(b.character, b.inventory, b.spellbook, b.journal), 'Character · Inventory · Magic · Journal'],
-      [keys(b.map, b.party), 'Maps · Social'],
-      ...api.panels().filter(p => !p.builtin && p.key && !(p.id in b) && !Object.values(b).includes(p.key)).map(p => [keyLabel(p.key), p.title]),
-      [`Esc · ${keys(b.settings)}`, 'Close menus · System'],
-      [`Enter · ${keys(b.chat)}`, 'Speak'],
-      [keys(b.people), 'People here'],
-      ['Gamepad', `${GAMEPAD_BUTTON_NAMES[settings.gamepad?.buttons?.menu ?? PAD.START]} menu · ${GAMEPAD_BUTTON_NAMES[settings.gamepad?.buttons?.interact ?? PAD.A]} use · ${GAMEPAD_BUTTON_NAMES[settings.gamepad?.buttons?.attack ?? PAD.X]} attack · ${GAMEPAD_BUTTON_NAMES[settings.gamepad?.buttons?.ready ?? PAD.Y]} ready`],
+      [`Mouse · ${keys(mb.turnLeft, mb.turnRight)}`, 'Look and turn'],
+      [keys(b.interact), 'Talk, use or loot'],
+      [`${keys(b.attack)} · Click`, 'Attack'],
+      [`${keys(b.settings)} · Esc`, 'System and close'],
     ];
     ui.helpDl.replaceChildren(...rows.flatMap(([k, d]) => [h('dt', { text: k }), h('dd', { text: d })]));
   }
@@ -1290,7 +1329,7 @@ const builtinPanels = {
   interaction(el, api) {
     const e = api.entity(api.target);
     if (!e) {
-      el.append(h('p', { class: 'menu-empty', text: 'Face someone or something and press the interact key to talk, trade or loot.' }));
+      el.append(h('p', { class: 'menu-empty', text: 'Face a person or object to interact with it.' }));
       return;
     }
     el.append(h('header', { class: 'sheet-head' },
@@ -1317,7 +1356,7 @@ const builtinPanels = {
   settings(el, api) {
     const ctx = api._shellContext;
     if (!ctx) return;
-    const { settings, apply, startRebind, leave, isHudEditMode, setHudEditMode, resetHudLayout } = ctx;
+    const { settings, apply, startRebind, leave, switchCharacter, isHudEditMode, setHudEditMode, resetHudLayout } = ctx;
     settings.camera = normalizeCameraPrefs(settings.camera);
     settings.gamepad = normalizeGamepadSettings(settings.gamepad);
     settings.moveBindings = normalizeMoveBindings(settings.moveBindings);
@@ -1330,7 +1369,15 @@ const builtinPanels = {
     });
     const check = (id, value, on) => h('input', { id, type: 'checkbox', class: 'setting-check', checked: value, onchange: (ev) => { on(ev.target.checked); apply(); } });
     const toggle = (label, control) => h('label', { class: 'setting setting-toggle' }, control, h('span', { class: 'setting-name', text: label }));
-    const card = (id, title, ...body) => h('section', { class: `settings-card settings-${id}`, 'aria-labelledby': `settings-h-${id}` },
+    const sections = [
+      ['controls', 'Controls', ['controls', 'move-bindings', 'bindings', 'gamepad']],
+      ['interface', 'Interface', ['interface']],
+      ['accessibility', 'Accessibility', ['camera', 'locale']],
+      ['account', 'Account', ['account']],
+      ['advanced', 'Advanced', ['portable']],
+    ];
+    const section = sections.find(([id]) => id === ctx.settingsSection) ?? sections[0];
+    const card = (id, title, ...body) => h('section', { class: `settings-card settings-${id}`, 'aria-labelledby': `settings-h-${id}`, hidden: !section[2].includes(id) },
       h('h4', { id: `settings-h-${id}`, text: title }), ...body);
 
     const grid = h('div', { class: 'settings-grid' });
@@ -1549,6 +1596,8 @@ const builtinPanels = {
         : 'Playing as a guest on this server. Your character is saved for this browser session; sign in with an account to keep it permanently.' }),
       h('div', { class: 'menu-actions' },
         h('button', { type: 'button', class: 'btn', onclick: leave, text: 'Leave the world' }),
+        api.account && switchCharacter
+          ? h('button', { type: 'button', class: 'btn', onclick: switchCharacter, text: 'Switch character' }) : null,
         api.account && globalThis.dfwAccount?.logout
           ? h('button', { type: 'button', class: 'btn', onclick: () => globalThis.dfwAccount.logout(), text: 'Sign out' }) : null,
         h('a', { class: 'btn', href: ACCOUNT_LINKS.settings, target: '_blank', rel: 'noopener', text: 'Account settings' }),
@@ -1565,7 +1614,19 @@ const builtinPanels = {
           h('a', { class: 'settings-web-link', href: item.href, target: '_blank', rel: 'noopener', text: item.label }),
         ),
       )));
-    el.append(grid);
+    const nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' },
+      sections.map(([id, label]) => h('button', {
+        id: `settings-section-${id}`, type: 'button', class: 'btn btn-small',
+        'aria-pressed': String(id === section[0]),
+        onclick: () => {
+          ctx.settingsSection = id;
+          const scroller = el.closest('#menu-panel');
+          if (scroller) scroller.scrollTop = 0;
+          api.refreshPanel?.('settings');
+        },
+        text: label,
+      })));
+    el.append(nav, grid);
   },
 };
 

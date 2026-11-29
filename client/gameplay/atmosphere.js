@@ -28,6 +28,8 @@ import { WeatherLayer } from './atmosphere/weather.js';
 import { skyStateFor } from '../render/sky-dome.js';
 import { cityGatesClosed } from '../world/cityGates.js';
 import { seaSound } from './sailing/sound.js';
+import { readiedOf } from './api.js';
+import { restWarningsFor } from './quickslots.js';
 
 const DEFAULT_LOCATION = 'town:Daggerfall/Gothway Garden';
 const STEP_DISTANCE = 2.1;
@@ -535,7 +537,20 @@ export function install(api) {
     const expiry = bed && dateFromMinutes(rental.expiresAt);
     restVitalsBox = el('div', { class: 'atmo-rest-vitals' });
     const hoursId = 'atmo-rest-hours';
-    const hours = el('input', { id: hoursId, type: 'number', min: '1', max: '99', step: '1', value: String(restHours), inputmode: 'numeric', disabled: !!rest });
+    const forecast = el('p', { class: 'atmo-rest-forecast' });
+    function updateForecast() {
+      const n = Math.trunc(Number(hours.value));
+      const stats = api.stats;
+      if (!stats || n < 1 || n > 99 || !Number.isFinite(n)) { forecast.textContent = ''; return; }
+      const rate = recoveryPerHour(stats);
+      const gains = [['health', 'maxHealth'], ['fatigue', 'maxFatigue'], ['magicka', 'maxMagicka']]
+        .map(([key, limit]) => [key, Math.max(0, Math.round(Math.min((stats[limit] ?? 0) - (stats[key] ?? 0), rate[key] * n)))])
+        .filter(([, amount]) => amount > 0);
+      forecast.textContent = gains.length ? `Estimated recovery · ${gains.map(([name, amount]) => `+${amount} ${name}`).join(' · ')}`
+        : 'Your vitals are full.';
+    }
+    const hours = el('input', { id: hoursId, type: 'number', min: '1', max: '99', step: '1', value: String(restHours), inputmode: 'numeric', disabled: !!rest, oninput: updateForecast });
+    updateForecast();
     const form = el('form', {
       class: 'atmo-rest-form',
       onsubmit: (e) => {
@@ -546,9 +561,9 @@ export function install(api) {
         api.act('rest.start', { hours: n });
       },
     },
+    el('button', { type: 'button', class: 'btn btn-primary', disabled: !!rest, text: 'Rest until healed', onclick: () => api.act('rest.start', { mode: 'healed' }) }),
     el('label', { for: hoursId, text: 'Hours' }), hours,
-    el('button', { type: 'submit', class: 'btn btn-primary', disabled: !!rest, text: 'Rest' }),
-    el('button', { type: 'button', class: 'btn', disabled: !!rest, text: 'Rest until healed', onclick: () => api.act('rest.start', { mode: 'healed' }) }),
+    el('button', { type: 'submit', class: 'btn', disabled: !!rest, text: 'Rest for hours' }),
     el('button', {
       type: 'button', class: 'btn', disabled: !!rest, text: 'Loiter', title: 'Wait without sleeping. Allowed anywhere; recovers nothing.',
       onclick: () => {
@@ -561,21 +576,23 @@ export function install(api) {
     rest ? el('button', { type: 'button', class: 'btn', text: 'Stop resting', onclick: () => api.act('rest.stop') }) : null);
 
     restBox.replaceChildren(
-      el('section', { class: 'atmo-panel', 'aria-labelledby': 'atmo-date' },
+      el('section', { class: 'atmo-panel menu-compact', 'aria-labelledby': 'atmo-date' },
         el('h3', { id: 'atmo-date', class: 'atmo-date', text: formatDate(d) }),
         el('p', { class: 'atmo-when' },
           el('strong', { text: formatTime(d) }), ` · ${d.season} · ${d.isNight ? 'Night' : 'Day'} · `,
           info.indoors ? 'Indoors' : `${info.weatherLabel} over ${serverDescribes(where) ? clock.info.region : regionHere(where)}`),
         clock.info?.holiday?.name ? el('p', { class: 'atmo-holiday', text: `Holiday: ${clock.info.holiday.name}` }) : null,
-        el('p', { class: 'note fine', text: 'Everyone in the world shares this calendar. It keeps running while you rest or travel; resting recovers you in about a second and a half per hour without moving the clock for anyone else.' }),
-        el('h4', { text: 'Rest' }),
+        el('h4', { text: 'Recovery' }),
         inn ? el('p', { class: 'note', text: bed
           ? `Bed ${bed.number} is yours until ${formatTime(expiry)}, ${formatDate(expiry)}. Go to your bed to sleep.`
           : 'Rent a bed from the innkeeper to sleep here.' }) : null,
         restVitalsBox,
+        forecast,
+        readiedOf(api.state) ? el('p', { class: 'note atmo-rest-warning', text: 'Sheathe your weapon before resting.' }) : null,
+        ...restWarningsFor(api.state, api.camera).map(({ text }) => el('p', { class: 'note atmo-rest-warning', text })),
         form,
         el('p', { class: 'atmo-rest-status', role: 'status', 'aria-live': 'polite', text: rest ? `${rest.mode === 'loiter' ? 'Waiting' : 'Resting'}… ${rest.hoursDone} hour${rest.hoursDone === 1 ? '' : 's'}${rest.hoursPlanned ? ` of ${rest.hoursPlanned}` : ''}. Moving, fighting or a nearby enemy will wake you.` : restLog }),
-        el('p', { class: 'note fine', text: 'You can only rest with your weapon sheathed and no enemies nearby. Sleeping in the streets of a town is a crime: rent a room, or loiter instead. Outdoors and in dungeons, monsters may find you while you rest.' }),
+        el('p', { class: 'note fine', text: 'Loitering passes time without restoring vitals. The shared world clock keeps running during rest.' }),
       ),
     );
     renderRestVitals();
@@ -620,7 +637,7 @@ export function install(api) {
       return el('div', { class: 'atmo-vol' }, el('label', { for: id, text: label }), input, out);
     });
     const now = st.song
-      ? `Now playing ${st.song}.`
+      ? 'Playing the Daggerfall soundtrack.'
       : !st.running ? 'Sound starts after your first click or key press in the game.'
         : !prefs.musicEnabled ? 'Music is switched off.'
           : !st.music ? 'No music archive loaded.' : 'Waiting for the next song.';
@@ -638,12 +655,14 @@ export function install(api) {
             el('option', { value: 'fm', selected: prefs.arrangement === 'fm', text: 'FM sound card' }))),
         el('p', { class: 'atmo-now', role: 'status', 'aria-live': 'polite', text: now }),
         el('button', { type: 'button', class: 'btn', text: 'Test sound', disabled: !st.running || !st.sounds, onclick: () => engine.playClip(CLIP.SwingHighPitch, { volume: 0.9 }) }),
-        el('h4', { text: 'What plays' }),
-        el('ul', { class: 'atmo-sources' }, describeSources(st).map((t) => el('li', { text: t }))),
+        el('details', {},
+          el('summary', { text: 'Game audio sources' }),
+          el('ul', { class: 'atmo-sources' }, describeSources(st).map((t) => el('li', { text: t })))),
         st.error ? el('p', { class: 'note error', text: st.error }) : null,
         el('p', { class: 'note fine', text: 'Settings are saved in this browser. Game audio is read from your own files and never uploaded.' }),
       ),
     );
+    api.emit('audioPanelRender');
   }
 
   api.registerPanel('rest', 'Rest', (container) => renderRest(container), { key: 'KeyR' });

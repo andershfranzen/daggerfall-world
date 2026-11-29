@@ -1,7 +1,6 @@
 // Client-side website integration tests:
 // - ?place= deep-link parsing, api.initialPlace setter/consumer, and travel.js catalog pre-selection
 // - Bug-report draft serialization, live/failure context, quota fallback & 1.5 MiB screenshot guard
-// - Patch-notes JSON Feed parsing & seen/unseen localStorage tracking
 // - Account panel links (/signup/?mode=recover, /signup/), Settings card links, and play.html markup
 // - Chronicles / Hiscores web URL builders & HUD Copy/Open web link controls
 import { test, describe } from 'node:test';
@@ -10,16 +9,11 @@ import { readFileSync } from 'node:fs';
 
 import {
   BUG_DRAFT_KEY,
-  SEEN_PATCH_KEY,
   BUG_REPORT_URL,
-  PATCH_NOTES_URL,
   MAX_SCREENSHOT_BYTES,
   ACCOUNT_LINKS,
   WEBSITE_LINKS,
   parseInitialPlace,
-  parseLatestPatchNote,
-  isPatchNoteUnseen,
-  markPatchNoteSeen,
   sanitizeScreenshot,
   captureCanvasScreenshot,
   detectWebglRenderer,
@@ -347,58 +341,6 @@ describe('bug-report draft serialization & screenshot guard', () => {
   });
 });
 
-// ---------------------------------------------------------------- patch-notes feed parsing
-
-describe('launcher patch-notes feed parsing & seen state', () => {
-  test('parseLatestPatchNote picks the newest feed item and extracts date + headline', () => {
-    const feed = {
-      version: 'https://jsonfeed.org/version/1.1',
-      items: [
-        {
-          id: 'https://daggerfall.world/patch-notes/#2026-11-25-alpha',
-          title: 'Alpha',
-          date_published: '2026-11-25T00:00:00Z',
-          content_text: '• Opened alpha.',
-        },
-        {
-          id: 'https://daggerfall.world/patch-notes/#2026-11-26-interface',
-          title: 'Interface & HUD',
-          date_published: '2026-11-26T00:00:00Z',
-          content_text: '• Rebuilt Inventory.',
-        },
-      ],
-    };
-
-    const latest = parseLatestPatchNote(feed);
-    assert.deepEqual(latest, {
-      id: 'https://daggerfall.world/patch-notes/#2026-11-26-interface',
-      date: '2026-11-26',
-      headline: 'Interface & HUD',
-      url: PATCH_NOTES_URL,
-    });
-  });
-
-  test('parseLatestPatchNote falls back to first bullet line when title is omitted and rejects empty feeds', () => {
-    const latest = parseLatestPatchNote({
-      items: [{ id: 'p2', date_published: '2026-11-26T00:00:00Z', content_text: '• Fixed fast travel camera.\n• Other fix.' }],
-    });
-    assert.equal(latest.headline, 'Fixed fast travel camera.');
-    assert.equal(latest.date, '2026-11-26');
-    assert.equal(parseLatestPatchNote({ items: [] }), null);
-    assert.equal(parseLatestPatchNote(null), null);
-  });
-
-  test('seen patch tracking reads and writes localStorage[dfw_seen_patch_id]', () => {
-    const storage = memStorage();
-    const id = 'https://daggerfall.world/patch-notes/#2026-11-26-interface';
-    assert.equal(isPatchNoteUnseen(id, storage), true);
-    assert.equal(markPatchNoteSeen(id, storage), true);
-    assert.equal(storage.getItem(SEEN_PATCH_KEY), id);
-    assert.equal(isPatchNoteUnseen(id, storage), false);
-    assert.equal(isPatchNoteUnseen('https://daggerfall.world/patch-notes/#2026-11-27-next', storage), true);
-  });
-});
-
 // ---------------------------------------------------------------- account links & Settings card
 
 describe('account links, play.html markup, and Settings -> Account card', () => {
@@ -413,8 +355,6 @@ describe('account links, play.html markup, and Settings -> Account card', () => 
     assert.match(accountSrc, /Account settings/);
 
     const playHtml = readFileSync(new URL('../client/play.html', import.meta.url), 'utf8');
-    assert.match(playHtml, /id="whats-new"/);
-    assert.match(playHtml, /href="\/patch-notes\/"/);
     assert.match(playHtml, /id="failure-report"/);
     assert.match(playHtml, /Report a bug/);
   });

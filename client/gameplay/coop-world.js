@@ -7,13 +7,20 @@
 export const PANEL_ID = 'coopWorld';
 
 export const TABS = Object.freeze([
-  { id: 'dungeons', label: 'Dungeons & Instances' },
+  { id: 'dungeons', label: 'Dungeons' },
   { id: 'delves', label: 'Delves & Bounties' },
-  { id: 'quests', label: 'Party Quests & Repair' },
-  { id: 'living', label: 'Living World & Follower' },
+  { id: 'quests', label: 'Party quests' },
+  { id: 'living', label: 'People & caravans' },
   { id: 'survival', label: 'Survival' },
-  { id: 'endgame', label: 'Renown, Wardrobe & Rules' },
+  { id: 'endgame', label: 'Renown & wardrobe' },
 ]);
+
+const PAGE_BY_TAB = Object.freeze({
+  delves: 'delves',
+  quests: 'partyQuests',
+  survival: 'survival',
+  endgame: 'wardrobe',
+});
 
 const DEFAULT_DELVES = Object.freeze([
   { id: 'delve-peristair-crypt', title: 'Vault of the Ash Warden', region: 'Daggerfall', bossName: 'Ash Warden Malakor', bossHp: 240, bossMaxHp: 240, participantCount: 0, status: 'open', baseGold: 220, baseRenown: 25, scaling: { participants: 1, hpMultiplier: 1 } },
@@ -222,21 +229,20 @@ export function install(api) {
   api.on?.('characterChange', () => { ui.cache = {}; ui.status = ''; rerender(); });
   api.on?.('disconnect', () => { ui.cache = {}; ui.status = ''; rerender(); });
 
-  const syncAll = () => {
-    act('instance.status', {}, { quiet: true });
-    act('dungeon.layout.info', {}, { quiet: true });
-    act('delve.board', {}, { quiet: true });
-    act('partyQuest.sync', {}, { quiet: true });
-    act('quest.repair.scan', {}, { quiet: true });
-    act('living.status', ui.livingRegion === 'all' ? {} : { region: ui.livingRegion }, { quiet: true });
-    act('survival.status', {}, { quiet: true });
-    act('seaBounty.board', {}, { quiet: true });
-    act('endgame.status', {}, { quiet: true });
-    act('wardrobe.status', {}, { quiet: true });
-    act('succession.status', {}, { quiet: true });
-    act('rules.status', {}, { quiet: true });
-    act('expansion.list', {}, { quiet: true });
-  };
+  function syncPage(tab) {
+    const commands = {
+      dungeons: ['instance.status', 'dungeon.layout.info'],
+      delves: ['delve.board', 'seaBounty.board'],
+      quests: ['partyQuest.sync'],
+      living: ['living.status'],
+      survival: ['survival.status'],
+      endgame: ['endgame.status', 'wardrobe.status', 'succession.status', 'rules.status', 'expansion.list'],
+    };
+    for (const verb of commands[tab] ?? []) {
+      const args = verb === 'living.status' && ui.livingRegion !== 'all' ? { region: ui.livingRegion } : {};
+      act(verb, args, { quiet: true });
+    }
+  }
 
   const rerender = () => {
     if (container?.isConnected) renderPanel(container);
@@ -320,12 +326,13 @@ export function install(api) {
   api.on('state', () => renderHud());
   api.on('screen', () => renderHud());
   api.on('panel', (p) => {
-    if (p?.id === PANEL_ID && p.open) syncAll();
+    if (!p?.open || api.panel !== p.id) return;
+    const tab = Object.keys(PAGE_BY_TAB).find((key) => PAGE_BY_TAB[key] === p.id);
+    if (tab || p.id === PANEL_ID) syncPage(tab ?? ui.tab);
   });
   api.on('panelDetail', (d) => {
     if (d?.id === PANEL_ID && d.detail?.tab && TABS.some((t) => t.id === d.detail.tab)) {
-      ui.tab = d.detail.tab;
-      rerender();
+      openTab(d.detail.tab);
     }
   });
 
@@ -414,7 +421,7 @@ export function install(api) {
           type: 'button',
           class: `cw-chip${inst.preferredLayout === lm ? ' active' : ''}`,
           'data-layout-mode': lm,
-          text: lm === 'smaller' ? 'DFU Smaller Dungeon (5 Blocks)' : 'Classic Multi-Block Layout',
+          text: lm === 'smaller' ? 'Smaller dungeon' : 'Classic dungeon',
           onclick: () => {
             act('dungeon.layout.select', { mode: lm });
             act('instance.select', { mode: inst.preferredMode, layoutMode: lm });
@@ -425,21 +432,20 @@ export function install(api) {
 
     return el('div', { class: 'cw-grid' },
       el('section', { class: 'cw-card' },
-        el('h3', { text: 'Dungeon Instance Selector' }),
-        el('p', { class: 'cw-muted', text: 'Choose Public, Personal, or Party entry. Mechanisms, enemies, loot, Recall anchors, and automap memory bind to the selected instance.' }),
-        el('div', { class: 'cw-label', text: 'Entry Scope' }),
+        el('h3', { text: 'Enter a dungeon' }),
+        el('p', { class: 'cw-muted', text: 'Public shares the dungeon with everyone. Personal is private to you. Party shares it with your group.' }),
+        el('div', { class: 'cw-label', text: 'Who can join' }),
         modeRow,
-        el('div', { class: 'cw-label', text: 'Layout Mode (DFU Smaller Dungeons)' }),
+        el('div', { class: 'cw-label', text: 'Dungeon layout' }),
         layoutRow,
         el('div', { class: 'cw-meta-box' },
           el('div', { text: `Target Site: ${layout.dungeonName || 'The Dungeon of Peristair'}` }),
-          el('div', { text: `Assigned Layout ID: ${layout.layoutId || 'classic:v1'}` }),
-          el('div', { text: `Blocks: ${layout.blockCount ?? 5} · Active Instance: ${inst.active?.instanceId || 'None (Exterior)'}` }),
+          el('div', { text: inst.active ? 'You have an active dungeon.' : 'You are outside the dungeon.' }),
         ),
         el('div', { class: 'cw-row' },
-          el('button', { type: 'button', class: 'cw-btn primary', text: 'Enter Selected Instance', onclick: () => act('instance.enter', { mode: inst.preferredMode, layoutMode: inst.preferredLayout }) }),
-          el('button', { type: 'button', class: 'cw-btn', text: 'Leave Instance', onclick: () => act('instance.leave', {}) }),
-          el('button', { type: 'button', class: 'cw-btn', text: 'Wipe Recovery', onclick: () => act('instance.recover', {}) }),
+          el('button', { type: 'button', class: 'cw-btn primary', text: 'Enter dungeon', onclick: () => act('instance.enter', { mode: inst.preferredMode, layoutMode: inst.preferredLayout }) }),
+          el('button', { type: 'button', class: 'cw-btn', text: 'Leave dungeon', onclick: () => act('instance.leave', {}) }),
+          el('button', { type: 'button', class: 'cw-btn', text: 'Recover party', onclick: () => act('instance.recover', {}) }),
         ),
       ),
       el('section', { class: 'cw-card' },
@@ -553,8 +559,8 @@ export function install(api) {
         el('h4', { text: 'Available Party Contracts' }),
         ...boardNodes,
       ),
-      el('section', { class: 'cw-card', 'data-quest-repair': '' },
-        el('h3', { text: 'Quest Repair & Reconciliation' }),
+      el('details', { class: 'cw-card', 'data-quest-repair': '' },
+        el('summary', { text: 'Quest support' }),
         el('p', { class: 'cw-muted', text: 'Reconciles missing targets, dungeon markers, or lost collected items from saved progress while strictly preserving payout ownership.' }),
         el('div', { class: 'cw-row' },
           el('button', { type: 'button', class: 'cw-btn', text: 'Scan Quests', onclick: () => act('quest.repair.scan', {}) }),
@@ -848,9 +854,9 @@ export function install(api) {
     container = root;
     root.replaceChildren();
     const v = coopWorldView(api.state, ui.cache);
-
-    const tabsBar = el('nav', { class: 'cw-tabs', role: 'tablist' },
-      TABS.map((t) =>
+    const pageTab = Object.keys(PAGE_BY_TAB).find((key) => PAGE_BY_TAB[key] === api.panel) ?? ui.tab;
+    const tabsBar = api.panel === PANEL_ID ? el('nav', { class: 'cw-tabs', role: 'tablist', 'aria-label': 'World sections' },
+      TABS.filter((tab) => !PAGE_BY_TAB[tab.id]).map((t) =>
         el('button', {
           type: 'button',
           role: 'tab',
@@ -858,17 +864,17 @@ export function install(api) {
           class: `cw-tab${ui.tab === t.id ? ' active' : ''}`,
           'data-cw-tab': t.id,
           text: t.label,
-          onclick: () => { ui.tab = t.id; rerender(); },
+          onclick: () => { ui.tab = t.id; syncPage(t.id); rerender(); },
         }),
       ),
-    );
+    ) : null;
 
     let body;
-    if (ui.tab === 'dungeons') body = renderDungeonsTab(v);
-    else if (ui.tab === 'delves') body = renderDelvesTab(v);
-    else if (ui.tab === 'quests') body = renderQuestsTab(v);
-    else if (ui.tab === 'living') body = renderLivingTab(v);
-    else if (ui.tab === 'survival') body = renderSurvivalTab(v);
+    if (pageTab === 'dungeons') body = renderDungeonsTab(v);
+    else if (pageTab === 'delves') body = renderDelvesTab(v);
+    else if (pageTab === 'quests') body = renderQuestsTab(v);
+    else if (pageTab === 'living') body = renderLivingTab(v);
+    else if (pageTab === 'survival') body = renderSurvivalTab(v);
     else body = renderEndgameTab(v);
 
     const wrap = el('div', { class: 'cw-panel', 'data-coop-world': '' },
@@ -879,15 +885,30 @@ export function install(api) {
     root.append(wrap);
   }
 
+  function openTab(tab) {
+    if (!TABS.some((item) => item.id === tab)) return;
+    const page = PAGE_BY_TAB[tab];
+    if (page) {
+      api.openPanel(page);
+    } else if (api.panel === PANEL_ID) {
+      ui.tab = tab;
+      syncPage(tab);
+      rerender();
+    } else {
+      ui.tab = tab;
+      api.openPanel(PANEL_ID);
+    }
+  }
+
   api.registerPanel(PANEL_ID, 'Co-op & World', renderPanel, { watch: 'character' });
+  for (const tab of TABS) {
+    const page = PAGE_BY_TAB[tab.id];
+    if (page) api.registerPanel(page, tab.label, renderPanel, { watch: 'character' });
+  }
   renderHud();
 
   return {
-    openTab(tab) {
-      if (TABS.some((t) => t.id === tab)) ui.tab = tab;
-      api.openPanel(PANEL_ID, { tab: ui.tab });
-      rerender();
-    },
+    openTab,
     setCache(patch) {
       Object.assign(ui.cache, patch);
       rerender();

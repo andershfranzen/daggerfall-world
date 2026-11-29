@@ -78,9 +78,11 @@ export function install(api) {
       el('h3', { text: 'Recipes' }),
       p.recipes.length ? p.recipes.map((r) => el('button', {
         class: 'alc-chip', type: 'button', disabled: ui.busy,
-        title: r.ingredients.map((i) => (i.template ?? `#${i.index}`).replace(/-/g, ' ')).join(', '),
+
         onclick: () => act('alchemy.brew', { recipe: r.key }),
-      }, r.name)) : el('p', { class: 'alc-dim', text: 'You know no recipes yet. Read a potion recipe, or discover one by mixing.' }));
+      }, el('strong', { text: r.name }), el('small', {
+          text: r.ingredients.map((i) => (i.template ?? `Ingredient ${i.index}`).replace(/-/g, ' ')).join(', '),
+        }))) : el('p', { class: 'alc-dim', text: 'You know no recipes yet. Read a potion recipe, or discover one by mixing.' }));
     const list = el('ul', { class: 'alc-list', role: 'listbox', 'aria-label': 'Ingredients' },
       p.ingredients.map((i) => {
         const inPot = ui.cauldron.includes(i.id);
@@ -141,9 +143,9 @@ export function install(api) {
             el('span', { text: `Enchantment ${totals.cost} / ${totals.power}` }), el('span', { text: `Gold ${totals.gold} (you have ${p.gold})` })),
           el('label', { class: 'alc-dim' }, 'Name ', nameInput),
           el('button', {
-            type: 'button', class: 'alc-go', disabled: ui.busy || !item || !ui.picks.length || totals.over,
+            type: 'button', class: 'alc-go', disabled: ui.busy || !item || !ui.picks.length || totals.over || totals.gold > p.gold,
             onclick: () => act('alchemy.enchant', { itemId: item.id, enchantments: ui.picks.map(({ type, param }) => ({ type, param })), name: ui.name }),
-          }, 'Enchant'))),
+          }, totals.gold > p.gold ? `Need ${totals.gold - p.gold} more gold` : 'Enchant'))),
     ];
   }
 

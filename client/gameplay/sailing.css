@@ -98,3 +98,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sail-meter-fill { transition: none; }
 }
+
+.passage-offers { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
+.passage-offer { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; padding: 0.6rem; border: 1px solid var(--border-subtle); }
+.passage-offer small { display: block; color: var(--text-2); }
+.syd-readiness { margin-block: 0.55rem; }

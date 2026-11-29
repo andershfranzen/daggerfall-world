@@ -106,7 +106,7 @@ export function install(api) {
     container = root;
     root.replaceChildren();
     const s = ui.status;
-    const box = el('section', { class: 'tsv-section passage', 'aria-live': 'polite' });
+    const box = el('section', { class: 'tsv-section passage menu-compact', 'aria-live': 'polite' });
     root.append(box);
     if (!s) { box.append(el('p', { text: 'Asking the harbour…' })); return; }
     const v = s.voyage;
@@ -123,9 +123,12 @@ export function install(api) {
       box.append(row);
       return;
     }
-    if (!s.here) { box.append(el('p', { text: 'There is no harbour here. Book passage in a port town.' })); return; }
+    if (!s.here) {
+      box.append(el('p', { text: 'Book passage from a harbour.' }), button('Find a harbour', () => api.openPanel('seaChart')));
+      return;
+    }
     if (s.available === false) { box.append(el('p', { text: 'No ship sails from this harbour yet.' })); return; }
-    box.append(el('h3', { text: `${s.here.name} harbour` }), el('p', { text: `Her master names the ports he will sail for. You carry ${s.gold} gold.` }));
+    box.append(el('h3', { text: `${s.here.name} harbour` }), el('p', { text: `Board at the quay · You carry ${s.gold} gold.` }));
     if (!Array.isArray(s.offers)) { box.append(button('Ask the ship’s master', () => act('passage.offer'))); return; }
     if (!s.offers.length) { box.append(el('p', { text: 'Her master knows of no port you have heard of to sail for.' })); return; }
     if (ui.pick) {
@@ -141,7 +144,10 @@ export function install(api) {
     }
     const list = el('ul', { class: 'passage-offers', role: 'list' });
     for (const o of s.offers) {
-      list.append(el('li', {}, button(offerRow(o), () => { ui.pick = o; rerender(); }, o.fare > s.gold)));
+      list.append(el('li', { class: 'passage-offer' },
+        el('span', {}, el('strong', { text: o.name }), o.bearing ? el('small', { text: o.bearing }) : null),
+        button(o.fare > s.gold ? `Need ${o.fare - s.gold} more gold` : `${o.fare} gold · Select`,
+          () => { ui.pick = o; rerender(); }, o.fare > s.gold)));
     }
     box.append(list);
   }

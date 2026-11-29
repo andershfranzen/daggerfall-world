@@ -1,16 +1,12 @@
 // Client-side website integration helpers:
 // - Map deep-link (?place=<id>) parsing
-// - Launcher "What's new" patch-notes feed parsing & seen-state tracking
 // - Bug-report draft serialization, live context & screenshot guard (localStorage['dfw_bug_draft'])
 // - Chronicles / Hiscores web URL builders & shared website links
 //
 // DOM-free so every helper can be unit tested directly in Node.
 
 export const BUG_DRAFT_KEY = 'dfw_bug_draft';
-export const SEEN_PATCH_KEY = 'dfw_seen_patch_id';
 export const BUG_REPORT_URL = '/report-bug/?from=game';
-export const PATCH_NOTES_FEED_URL = '/patch-notes/feed.json';
-export const PATCH_NOTES_URL = '/patch-notes/';
 export const MAX_SCREENSHOT_BYTES = Math.floor(1.5 * 1024 * 1024); // 1.5 MiB cap
 
 export const BUG_CATEGORIES = Object.freeze(['gameplay', 'performance', 'account', 'other']);
@@ -44,72 +40,6 @@ export function parseInitialPlace(search) {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > 200) return null;
   return trimmed;
-}
-
-/**
- * Extract the latest patch-note entry from `/patch-notes/feed.json` (JSON Feed 1.1).
- * Returns `{ id, date, headline, url }` or null if the feed is empty or invalid.
- */
-export function parseLatestPatchNote(feed) {
-  const items = Array.isArray(feed?.items) ? feed.items : null;
-  if (!items || !items.length) return null;
-
-  let best = null;
-  let bestTime = -Infinity;
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue;
-    const rawDate = typeof item.date_published === 'string'
-      ? item.date_published
-      : (typeof item.date_modified === 'string' ? item.date_modified : '');
-    const t = rawDate ? Date.parse(rawDate) : NaN;
-    const score = Number.isFinite(t) ? t : -Infinity;
-    if (!best || score > bestTime) {
-      best = item;
-      bestTime = score;
-    }
-  }
-  if (!best) return null;
-
-  const rawDate = String(best.date_published ?? best.date_modified ?? '').trim();
-  const dateMatch = /^(\d{4}-\d{2}-\d{2})/.exec(rawDate);
-  const date = dateMatch ? dateMatch[1] : '';
-
-  let headline = typeof best.title === 'string' ? best.title.trim() : '';
-  if (!headline) {
-    const body = String(best.content_text ?? best.summary ?? '');
-    const firstLine = body.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-    headline = firstLine.replace(/^[•*\-–—]\s*/, '').trim();
-  }
-  if (!headline) return null;
-
-  const id = String(best.id ?? best.url ?? `${date}:${headline}`).trim();
-  if (!id) return null;
-
-  return {
-    id,
-    date,
-    headline,
-    url: PATCH_NOTES_URL,
-  };
-}
-
-export function isPatchNoteUnseen(id, storage = globalThis.localStorage) {
-  if (!id) return false;
-  try {
-    return storage?.getItem?.(SEEN_PATCH_KEY) !== String(id);
-  } catch {
-    return true;
-  }
-}
-
-export function markPatchNoteSeen(id, storage = globalThis.localStorage) {
-  if (!id) return false;
-  try {
-    storage?.setItem?.(SEEN_PATCH_KEY, String(id));
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 const DATA_URL_RE = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;

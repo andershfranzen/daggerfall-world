@@ -64,13 +64,13 @@
 .amap-sw { display: inline-block; width: 11px; height: 11px; border: 1px solid #06090d; }
 .amap-sw-you { background: var(--amap-accent); clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%); border: 0; }
 .amap-sw-peer { background: #c4d2e0; border-radius: 50%; }
-.amap-sw-door { background: #9cc3e6; transform: rotate(45deg) scale(0.8); }
+.amap-sw-door { background: #9cc3e6; transform: scale(0.8); }
+.amap-sw-exit { background: #7fe0c4; transform: rotate(45deg) scale(0.8); }
 .amap-sw-below { background: rgba(120, 145, 170, 0.45); }
 .amap-sw-portal { background: #dea448; }
 .amap-sw-ramp { background: #60b0aa; }
 .amap-sw-water { background: #3a84b2; }
 .amap-root[data-view-mode="3d"] .amap-sw-you { background: #ff8a4c; }
-.amap-root[data-view-mode="3d"] .amap-sw-door { background: #7fe0c4; }
 .amap-root[data-view-mode="3d"] .amap-sw-below { background: #3a4856; }
 
 .amap-level-up::before { content: "▲"; }
@@ -208,3 +208,6 @@
 }
 .amap-mini-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 11em; }
 .amap-mini-canvas { display: block; border: 1px solid rgba(111, 182, 255, 0.22); border-radius: 2px; }
+
+.amap-advanced { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-block-start: 0.6rem; }
+.nb-status { min-height: 1.3em; }

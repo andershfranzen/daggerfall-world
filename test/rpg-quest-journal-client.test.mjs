@@ -61,6 +61,23 @@ const inst = (over = {}) => ({
 });
 const rpg = (quests, extra = {}) => ({ type: 'rpg', selfId: 7, character: { location: 'town:Daggerfall/Gothway Garden', quests }, entities: [], peers: [], ...extra });
 
+test('Current, Completed and Failed journal views each show their own quests', () => {
+  const { api, open, root, text } = harness();
+  api._receiveRpg(rpg({ v: 1, active: [inst()], done: [
+    { uid: 'good', title: 'Delivered parcel', result: 'success' },
+    { uid: 'bad', title: 'Lost shipment', result: 'failure' },
+  ] }));
+  open();
+  assert.deepEqual(root.byClass('qj-row').map((row) => row.getAttribute('data-quest')), ['Q1-1-a']);
+  assert.doesNotMatch(text(), /Delivered parcel|Lost shipment/);
+  root.buttons('Completed (1)')[0].click();
+  assert.match(text(), /Delivered parcel/);
+  assert.doesNotMatch(text(), /Lost shipment|Work for Test Giver/);
+  root.buttons('Failed or ended (1)')[0].click();
+  assert.match(text(), /Lost shipment/);
+  assert.doesNotMatch(text(), /Delivered parcel|Work for Test Giver/);
+});
+
 test('journalState never reports “no quests” for a journal that has not arrived', () => {
   assert.equal(journalState(null, { screen: 'landing', connection: 'idle' }).kind, 'offline');
   assert.equal(journalState(null, { screen: 'game', connection: 'online' }).kind, 'loading');
@@ -117,10 +134,10 @@ test('offer → accept → active entry with giver, place, deadline and log; don
   assert.match(t, /\(Script: Q1\)/);
   assert.match(t, /Due by /);
   assert.match(t, /I agreed to find a lost ring\./);
-  assert.match(t, /Finished \(1\)/);
-  assert.match(t, /Earlier work.*Completed/);
-  assert.match(t, /From Old Giver · Completed /);
-  assert.match(t, /I was paid\./);
+  h.root.buttons('Completed (1)')[0].click();
+  assert.match(h.text(), /Earlier work.*Completed/);
+  assert.match(h.text(), /From Old Giver · Completed /);
+  assert.match(h.text(), /I was paid\./);
 });
 
 test('the journal shows the saved building and town, including when the player is elsewhere', () => {

@@ -738,7 +738,8 @@ export function install(api, opts = {}) {
         class: 'btn btn-small hs-refresh',
         onclick: () => fetchBoard(),
       }, 'Refresh')),
-      el('div', { class: 'hs-web-actions' },
+      el('details', { class: 'hs-web-actions' },
+        el('summary', { text: 'Share' }),
         el('button', {
           type: 'button',
           class: 'btn btn-small hs-copy-link',
@@ -1168,7 +1169,7 @@ export function install(api, opts = {}) {
           checked: listed,
           onchange: (e) => togglePrivacy(Boolean(e.target.checked)),
         }),
-        el('span', { text: 'List my character in public Chronicles' }),
+        el('span', { text: 'Show this character on public rankings and profiles' }),
       ),
     );
   }
@@ -1185,7 +1186,7 @@ export function install(api, opts = {}) {
     else if (ui.tab === 'player') body.push(renderPlayerTab());
     else if (ui.tab === 'compare') body.push(renderCompareTab());
     else body.push(renderOrdersTab());
-    body.push(renderPrivacyBar());
+    if (ui.tab === 'board') body.push(renderPrivacyBar());
     root.replaceChildren(...body.filter(Boolean));
   }
 

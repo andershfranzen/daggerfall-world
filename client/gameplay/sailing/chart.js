@@ -150,7 +150,7 @@ export function installChartPanel(api) {
     canvas.onclick = (e) => {
       if (!coast || !transform) return;
       const rect = canvas.getBoundingClientRect();
-      let nearest = null, distance = 14;
+      let nearest = null, distance = Math.max(14, (e.pointerType === 'touch' ? 22 : 10) * WIDTH / rect.width);
       for (const p of coast.ports) {
         const [x, y] = transform.toScreen(p.u, p.v);
         const d = Math.hypot((e.clientX - rect.left) * WIDTH / rect.width - x, (e.clientY - rect.top) * HEIGHT / rect.height - y);
@@ -158,7 +158,7 @@ export function installChartPanel(api) {
       }
       if (nearest) pick(nearest.id);
     };
-    root.replaceChildren(heading, canvas, row, status);
+    root.replaceChildren(heading, row, status, canvas);
     ui = { canvas, ports, status, plot, sail, zoom, retry };
     listPorts(); draw();
     if (!coast && !busy) void request();

@@ -225,19 +225,7 @@ export function install(api) {
     }
 
     const is3d = ctl.viewMode === '3d';
-    const tools = el('div', { class: 'amap-tools', role: 'toolbar', 'aria-label': 'Map controls' },
-      el('div', { class: 'amap-group', role: 'group', 'aria-label': 'Projection mode' },
-        ui.modeBtn = btn(is3d ? '3D View' : '2D Plan', 'Switch between 2D plan and rotatable 3D perspective view (V)', () => {
-          toggleViewMode();
-        }, { class: 'amap-btn amap-wide amap-mode-btn', 'aria-pressed': String(is3d), 'data-view-mode': ctl.viewMode })),
-      el('div', { class: 'amap-group', role: 'group', 'aria-label': 'Zoom' },
-        btn('−', 'Zoom out (−)', () => ctl.zoom(1 / 1.5)),
-        btn('+', 'Zoom in (+)', () => ctl.zoom(1.5))),
-      btn('⌖ Centre', 'Recentre on you and follow (C)', () => { ctl.recenter({ resetOrbit: is3d }); persistPrefs(); }, { class: 'amap-btn amap-wide' }),
-      ctl.kind === 'town'
-        ? btn('Reset ext.', 'Reset exterior zoom and centre to preferred default', () => ctl.resetExteriorView(), { class: 'amap-btn amap-wide' })
-        : btn(ctl.fog ? 'Explored' : 'Whole place', ctl.fog ? 'Show everything you have explored (0)' : 'Show the whole place (0)', () => ctl.fitAll(), { class: 'amap-btn amap-wide', disabled: !map }),
-      floorBox,
+    ui.mapAdvanced = el('div', { class: 'amap-advanced' },
       map?.sliced ? el('div', { class: 'amap-group amap-slice-group', role: 'group', 'aria-label': 'Adjustable floor slice' },
         el('span', { class: 'amap-group-label', 'aria-hidden': 'true' }, 'Slice'),
         btn('−', 'Lower slice plane 0.5 m (Shift+PgDn)', () => { ctl.stepSliceOffset(-0.5); persistPrefs(); }),
@@ -255,9 +243,22 @@ export function install(api) {
           btn('⟲', 'Turn the map anticlockwise (Q)', () => ctl.rotate(-1)),
           ui.orient = btn(ctl.orientationText(), 'North up or heading up (H)', () => ctl.setOrientation(ctl.orientation === 'heading' ? 'north' : 'heading'), { class: 'amap-btn amap-orient', 'aria-pressed': String(ctl.orientation === 'heading') }),
           btn('⟳', 'Turn the map clockwise (E)', () => ctl.rotate(1))),
-      map?.sliced ? ui.cut = btn('Cutaway', 'Cut away levels above your floor (X)', () => ctl.setCutaway(!ctl.cutaway), { class: 'amap-btn amap-wide', 'aria-pressed': String(ctl.cutaway) }) : (ui.cut = null),
+      map?.sliced ? ui.cut = btn('Cutaway', 'Cut away levels above your floor (X)', () => ctl.setCutaway(!ctl.cutaway), { class: 'amap-btn amap-wide', 'aria-pressed': String(ctl.cutaway) }) : (ui.cut = null));
+    const tools = el('div', { class: 'amap-tools', role: 'toolbar', 'aria-label': 'Map controls' },
+      el('div', { class: 'amap-group', role: 'group', 'aria-label': 'Projection mode' },
+        ui.modeBtn = btn(is3d ? '3D View' : '2D Plan', 'Switch between 2D plan and rotatable 3D perspective view (V)', () => {
+          toggleViewMode();
+        }, { class: 'amap-btn amap-wide amap-mode-btn', 'aria-pressed': String(is3d), 'data-view-mode': ctl.viewMode })),
+      el('div', { class: 'amap-group', role: 'group', 'aria-label': 'Zoom' },
+        btn('−', 'Zoom out (−)', () => ctl.zoom(1 / 1.5)),
+        btn('+', 'Zoom in (+)', () => ctl.zoom(1.5))),
+      btn('⌖ Centre', 'Recentre on you and follow (C)', () => { ctl.recenter({ resetOrbit: is3d }); persistPrefs(); }, { class: 'amap-btn amap-wide' }),
+      ctl.kind === 'town'
+        ? btn('Reset ext.', 'Reset exterior zoom and centre to preferred default', () => ctl.resetExteriorView(), { class: 'amap-btn amap-wide' })
+        : btn(ctl.fog ? 'Explored' : 'Whole place', ctl.fog ? 'Show everything you have explored (0)' : 'Show the whole place (0)', () => ctl.fitAll(), { class: 'amap-btn amap-wide', disabled: !map }),
+      floorBox,
       ui.mark = btn('✎ Note', 'Pin a note: click a spot on the map, or K for the centre', () => { ui.marking = !ui.marking; }, { class: 'amap-btn amap-wide', 'aria-pressed': String(!!ui.marking) }),
-      ui.prefsBtn = btn('⚙ Prefs', 'Automap preferences (minimap, remembered slice, exterior zoom)', () => togglePrefs(), { class: 'amap-btn amap-wide', 'aria-pressed': String(ui.prefsOpen), 'aria-expanded': String(ui.prefsOpen), 'data-amap-prefs-btn': 'true' }));
+      ui.prefsBtn = btn('Map options', 'Map options and preferences', () => togglePrefs(), { class: 'amap-btn amap-wide', 'aria-pressed': String(ui.prefsOpen), 'aria-expanded': String(ui.prefsOpen), 'data-amap-prefs-btn': 'true' }));
 
     ui.prefsBox = el('section', {
       class: 'amap-prefs', 'aria-label': 'Automap preferences', hidden: !ui.prefsOpen,
@@ -280,18 +281,24 @@ export function install(api) {
     const stageWrap = el('div', { class: 'amap-stage-wrap' }, stage, ui.prefsBox);
 
     ui.status = el('p', { class: 'amap-status', role: 'status', 'aria-live': 'polite' });
+    const touch = Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
     const keys = el('p', { class: 'amap-keys', id: help },
-      is3d
+      touch ? 'Drag the map · Use + or − to zoom' : is3d
         ? `Q/E orbit · R/F tilt · WASD pan · + / − zoom · C centre · 0 fit${ctl.floorSelector() ? ' · PgUp/PgDn floor' : ''}${map?.sliced ? ' · Shift+PgUp/PgDn slice · X cutaway' : ''} · V 2D plan · K note · N or Esc close`
         : `Arrows/WASD pan · + / − zoom · C recentre · 0 whole place${ctl.floorSelector() ? ' · PgUp/PgDn floor' : ''} · Q/E turn · H heading up · V 3D view${map?.sliced ? ' · X cutaway' : ''} · K note · N or Esc close`);
     const scene3 = is3d ? ctl.scene3d() : null;
     const hasQuestWaypoint = external.get('quest-waypoint')?.location === ctl.location
       && (external.get('quest-waypoint')?.markers?.length ?? 0) > 0;
+    const hasExits = map?.markers.some((marker) => marker.type === 3);
+    const hasDungeonEntrances = ui.townDoors?.doors?.some((door) => door.kind === 'dungeon');
+    const hasDoors = map?.markers.some((marker) => marker.type !== 3) || ui.townDoors?.doors?.some((door) => door.kind !== 'dungeon');
     const legend = el('ul', { class: 'amap-legend', 'aria-label': 'Legend' },
       el('li', {}, el('span', { class: 'amap-sw amap-sw-you', 'aria-hidden': 'true' }), 'You'),
       el('li', {}, el('span', { class: 'amap-sw amap-sw-peer', 'aria-hidden': 'true' }), 'Other players'),
       hasQuestWaypoint ? el('li', {}, el('span', { class: 'amap-sw amap-sw-waypoint', 'aria-hidden': 'true' }), 'Quest waypoint') : null,
-      map?.markers.length || ui.townDoors?.doors?.length ? el('li', {}, el('span', { class: 'amap-sw amap-sw-door', 'aria-hidden': 'true' }), is3d && map?.sliced ? 'Exits' : 'Doors and exits') : null,
+      hasExits ? el('li', {}, el('span', { class: 'amap-sw amap-sw-exit', 'aria-hidden': 'true' }), 'Exit') : null,
+      hasDungeonEntrances ? el('li', {}, el('span', { class: 'amap-sw amap-sw-exit', 'aria-hidden': 'true' }), 'Dungeon entrance') : null,
+      !is3d && hasDoors ? el('li', {}, el('span', { class: 'amap-sw amap-sw-door', 'aria-hidden': 'true' }), 'Doors') : null,
       is3d && ctl.mesh?.actionDoors?.length ? el('li', {}, el('span', { class: 'amap-sw amap-sw-portal', 'aria-hidden': 'true' }), 'Doors') : null,
       is3d && map?.sliced ? el('li', {}, el('span', { class: 'amap-sw amap-sw-ramp', 'aria-hidden': 'true' }), 'Stairs and ramps') : null,
       is3d && scene3?.water?.length ? el('li', {}, el('span', { class: 'amap-sw amap-sw-water', 'aria-hidden': 'true' }), 'Water') : null,
@@ -440,6 +447,7 @@ export function install(api) {
         el('div', { class: 'amap-pref-actions' },
           el('button', { type: 'button', class: 'amap-btn', onclick: () => { ctl.resetExteriorView(); afterChange(); } }, 'Reset exterior zoom'),
           el('button', { type: 'button', class: 'amap-btn', onclick: () => { ctl.applyPrefs(resetAutomapPrefs(storage)); ctl.setSliceOffset(0); syncMinimap(); build(); } }, 'Reset automap prefs'))));
+    if (ui.mapAdvanced) box.append(ui.mapAdvanced);
   }
 
   function updateText() {
@@ -684,25 +692,45 @@ export function install(api) {
 
   // ------------------------------------------------------------------------------------------- notebook
 
+  let notebookDraft = '';
+  let notebookStatus = '';
+  let notebookBusy = false;
+  api.on('characterChange', () => { notebookDraft = ''; notebookStatus = ''; notebookBusy = false; });
   function renderNotebook(container) {
     const entries = Array.isArray(record().notebook) ? record().notebook : [];
-    const input = el('textarea', { class: 'nb-input', rows: '3', maxlength: String(MAX_NOTEBOOK_TEXT), 'aria-label': 'New notebook entry', placeholder: 'Write in your notebook…' });
+    const input = el('textarea', { id: 'notebook-entry', class: 'nb-input', rows: '3', maxlength: String(MAX_NOTEBOOK_TEXT), 'aria-label': 'New notebook entry',
+      placeholder: 'Write a note…', disabled: notebookBusy,
+      oninput: (event) => { notebookDraft = event.target.value; notebookStatus = ''; },
+    });
+    input.value = notebookDraft;
     input.addEventListener('keydown', (e) => e.stopPropagation());
     const form = el('form', { class: 'nb-form', onsubmit: async (e) => {
       e.preventDefault();
       const text = input.value.trim();
-      if (!text) return;
-      const r = await api.act('notebook.write', { text });
-      if (r && r.ok !== false) input.value = '';
-    } }, input, el('button', { type: 'submit', class: 'amap-btn' }, 'Write'));
+      if (!text || notebookBusy) return;
+      notebookBusy = true;
+      api.refreshPanel(NOTEBOOK_ID);
+      const owner = api.selfId;
+      const r = await api.act('notebook.write', { text }, { quiet: true });
+      if (owner !== api.selfId) return;
+      notebookBusy = false;
+      if (r?.ok) {
+        notebookDraft = '';
+        const visibleInput = document.getElementById('notebook-entry');
+        if (visibleInput) visibleInput.value = '';
+      }
+      notebookStatus = r?.ok ? 'Note saved.' : r?.error || 'Could not save the note. Try again.';
+      api.refreshPanel(NOTEBOOK_ID);
+    } }, input, el('button', { type: 'submit', class: 'amap-btn', disabled: notebookBusy }, 'Save note'),
+    el('output', { class: 'nb-status', 'aria-live': 'polite', text: notebookStatus }));
     const list = el('ol', { class: 'nb-list', reversed: true }, [...entries].reverse().map((n) => el('li', { 'data-entry': n.id },
       el('p', { class: 'nb-text' }, n.text),
       el('p', { class: 'nb-meta' }, n.source && n.source !== 'player' ? `${n.source} · ` : '', Number.isFinite(n.at) ? new Date(n.at).toLocaleString() : '',
         el('button', { type: 'button', class: 'amap-btn amap-x', 'aria-label': 'Erase this entry', title: 'Erase', onclick: () => api.act('notebook.erase', { id: n.id }) }, '×')))));
-    container.replaceChildren(el('section', { class: 'amap-root nb-root', 'aria-label': 'Notebook' },
-      el('h2', { class: 'amap-title' }, 'Notebook'),
+    container.replaceChildren(el('section', { class: `amap-root nb-root${entries.length ? '' : ' menu-compact'}`, 'aria-label': 'Notebook' },
+      entries.length ? null : el('p', { class: 'amap-status' }, 'Write your first note to keep track of places or quests.'),
       form,
-      entries.length ? list : el('p', { class: 'amap-status' }, 'Your notebook is empty.')));
+      entries.length ? list : null));
     loadStyles();
   }
 
@@ -841,6 +869,21 @@ export function install(api) {
     ctx.fillText(text, x + 7, y + 4);
   }
 
+  function drawDoorMarker(ctx, x, y, exit, name) {
+    ctx.fillStyle = exit ? '#7fe0c4' : '#9cc3e6';
+    ctx.strokeStyle = '#06090d';
+    ctx.lineWidth = 1.5;
+    if (exit) {
+      ctx.beginPath();
+      ctx.moveTo(x, y - 7); ctx.lineTo(x + 7, y); ctx.lineTo(x, y + 7); ctx.lineTo(x - 7, y); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else {
+      ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+      ctx.strokeRect(x - 3.5, y - 3.5, 7, 7);
+    }
+    if (name) label(ctx, name, x + 1, y);
+  }
+
   function drawMarkers(ctx, map) {
     const v = ctl.view;
     const slice = ctl.slice();
@@ -873,13 +916,9 @@ export function install(api) {
       if (map.sliced && (m.y > slice.top || m.y < slice.below - 2)) continue;
       if (!ctl.seen(m.x, m.z, m.y)) continue;
       const [x, y] = worldToScreen(v, m.x, m.z);
-      if (x < -10 || y < -10 || x > v.width + 10 || y > v.height + 10) continue;
-      ctx.fillStyle = m.type === 3 ? '#7fe0c4' : '#9cc3e6';
-      ctx.strokeStyle = '#06090d';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
-      ctx.fill(); ctx.stroke();
+      if (!onScreen(v, x, y)) continue;
+      const exit = m.type === 3;
+      drawDoorMarker(ctx, x, y, exit, exit ? 'Exit' : null);
     }
     // Town entrances (one marker per building, at its first door), labelled when zoomed in.
     const td = ui.townDoors;
@@ -891,15 +930,10 @@ export function install(api) {
         if (!Number.isFinite(d?.x) || !Number.isFinite(d?.z) || seen.has(d.portalId)) continue;
         seen.add(d.portalId);
         const [x, y] = worldToScreen(v, d.x, d.z);
-        if (x < -10 || y < -10 || x > v.width + 10 || y > v.height + 10) continue;
-        ctx.fillStyle = d.kind === 'dungeon' ? '#7fe0c4' : '#9cc3e6';
-        ctx.strokeStyle = '#06090d';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
-        ctx.strokeRect(x - 3.5, y - 3.5, 7, 7);
+        if (!onScreen(v, x, y)) continue;
         // Classic: a building's name is on your map once you have learned it (directions, or by going in).
         const known = names[d.portalId] ?? (d.kind === 'dungeon' ? d.label : null);
-        if (known && v.scale >= 1.5) label(ctx, String(known), x - 1, y);
+        drawDoorMarker(ctx, x, y, d.kind === 'dungeon', known && v.scale >= 1.5 ? String(known) : null);
       }
     }
     // Other players in this place (state.peers is already limited to our location).

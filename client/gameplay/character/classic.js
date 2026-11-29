@@ -169,6 +169,7 @@ export const BIOG_QUESTION_COUNT = 12;
 export const DEFAULT_BACKSTORY_RECORD = 4116; // + class index
 export const REPUTATION_RECORD = 35;
 export const SOCIAL_GROUPS = Object.freeze(['Commoners', 'Merchants', 'Scholars', 'Nobility', 'Underworld']);
+export const biogItemKey = ({ group, index, material }) => `${group}:${index}:${material}`;
 export const biogFileName = (classIndex, template = 0) => `BIOG${String(classIndex).padStart(2, '0')}T${template}.TXT`;
 export const BIOG_FILE_RE = /^BIOG(\d\d)T(\d+)\.TXT$/i;
 

@@ -86,11 +86,25 @@ export function install(api) {
   api.on('message', (m) => { if (m?.kind === 'error' && ui.busy) { done(); rerender(); } });
 
   const btn = (label, onclick, disabled = false, title = null) => el('button', { type: 'button', class: 'tsv-btn', disabled: disabled || ui.busy, title, onclick }, label);
-  const qtyInput = (key, label, def = 1) => el('input', {
-    type: 'number', min: '1', step: '1', class: 'tsv-num', 'aria-label': label, value: ui.qty[key] ?? def,
-    oninput: (e) => { ui.qty[key] = e.target.value; },
-  });
-  const qtyOf = (key, def = 1) => { const v = Math.trunc(Number(ui.qty[key] ?? def)); return v > 0 ? v : null; };
+  function quantityActions(key, label, initial, actions) {
+    const quantity = () => Number(ui.qty[key] ?? initial);
+    const buttons = actions.map(({ label, run }) => btn(label, () => run(quantity())));
+    function update() {
+      const qty = quantity();
+      const valid = Number.isSafeInteger(qty) && qty > 0;
+      actions.forEach(({ label, price, limit }, index) => {
+        buttons[index].textContent = valid ? `${label} · ${fmt(qty * price)} gold` : label;
+        buttons[index].disabled = ui.busy || !valid || qty > limit;
+      });
+    }
+    const input = el('input', {
+      type: 'number', min: '1', step: '1', class: 'tsv-num', 'aria-label': label, value: ui.qty[key] ?? initial,
+      disabled: ui.busy,
+      oninput: (event) => { ui.qty[key] = event.target.value; update(); },
+    });
+    update();
+    return el('div', { class: 'syd-row' }, input, buttons);
+  }
   const stats = (pairs) => el('dl', { class: 'syd-stats' }, pairs.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: String(v) })]));
   const shipHere = () => (ui.status?.fleet ?? []).filter((s) => s.here);
   const selected = () => (ui.status?.fleet ?? []).find((s) => s.id === ui.ship) ?? null;
@@ -108,7 +122,9 @@ export function install(api) {
 
   function fleetTab() {
     const s = ui.status;
-    if (!s.fleet.length) return el('p', { class: 'tsv-dim', text: 'You own no ships yet. A rowboat costs little and needs no crew: see Ships for sale.' });
+    if (!s.fleet.length) return el('div', { class: 'syd-row' },
+      el('p', { class: 'tsv-dim', text: 'You own no ships yet.' }),
+      s.port ? btn('Browse ships for sale', () => { ui.tab = 'buy'; rerender(); }) : btn('Find a harbour', () => api.openPanel('seaChart')));
     return el('div', { class: 'syd-grid' }, s.fleet.map((f) => el('article', { class: `syd-card${f.active ? ' is-active' : ''}` },
       el('h4', { text: f.name }),
       el('p', { class: 'tsv-dim tsv-small', text: `${f.label}${f.legacy ? ' · classic deed' : ''} · ${f.at === 'sea' ? 'at sea' : f.here ? 'berthed here' : `at ${f.portName ?? 'anchor'}`}` }),
@@ -149,12 +165,16 @@ export function install(api) {
         btn(`Sails ${rq.sail.points ? `(${fmt(rq.sail.gold)})` : '— sound'}`, () => act('shipyard.repair', { shipId: f.id, part: 'sail', expectPrice: rq.sail.gold }), !rq.sail.gold),
         btn(`All (${fmt(repairAll)})`, () => act('shipyard.repair', { shipId: f.id, part: 'all', expectPrice: repairAll }), !repairAll)));
     wrap.append(el('h3', { class: 'tsv-h4', text: 'Stores' }), el('table', { class: 'syd-table' },
-      el('tr', {}, el('th', { text: 'Store' }), el('th', { class: 'n', text: 'Aboard' }), el('th', { class: 'n', text: 'Price' }), el('th', {})),
+      el('tr', {}, el('th', { text: 'Store' }), el('th', { class: 'n', text: 'Aboard' }), el('th', { class: 'n', text: 'Unit price' }), el('th', {})),
       ui.status.stores.map((k) => {
         const cap = f.stats.stores[k.id];
+        const space = cap - f.stores[k.id];
+        const affordable = Math.floor(ui.status.gold / k.price);
         return el('tr', {}, el('td', { title: k.text, text: k.label }), el('td', { class: 'n', text: `${f.stores[k.id]} / ${cap}` }), el('td', { class: 'n', text: k.price }),
-          el('td', {}, cap ? el('span', { class: 'syd-row' }, qtyInput(`st-${k.id}`, `${k.label} to buy`, Math.max(1, Math.min(cap - f.stores[k.id], 10))),
-            btn('Buy', () => act('shipyard.supply', { shipId: f.id, store: k.id, qty: qtyOf(`st-${k.id}`, 10) }), f.stores[k.id] >= cap)) : '—'));
+          el('td', {}, cap ? quantityActions(`st-${k.id}`, `${k.label} to buy`, Math.max(1, Math.min(space, affordable, 10)), [{
+            label: 'Buy', price: k.price, limit: Math.min(space, affordable),
+            run: (qty) => act('shipyard.supply', { shipId: f.id, store: k.id, qty }),
+          }]) : '—'));
       })));
     wrap.append(el('h3', { class: 'tsv-h4', text: 'Refits' }), el('table', { class: 'syd-table' },
       ui.status.refitLines.map((l) => {
@@ -205,9 +225,16 @@ export function install(api) {
         ui.status.market.map((m) => el('tr', {},
           el('td', { class: m.stand === 'made' ? 'syd-made' : m.stand === 'wanted' ? 'syd-wanted' : null, text: m.label }),
           el('td', { class: 'n', text: `${m.buy} (${m.stock})` }), el('td', { class: 'n', text: `${m.sell} (${m.demand})` }), el('td', { class: 'n', text: held(m.id) }),
-          el('td', {}, el('span', { class: 'syd-row' }, qtyInput(`mk-${m.id}`, `${m.label} quantity`, 5),
-            btn('Buy', () => act('shipyard.trade', { shipId: f.id, good: m.id, qty: qtyOf(`mk-${m.id}`, 5), side: 'buy', expectPrice: m.buy }), !m.stock),
-            btn('Sell', () => act('shipyard.trade', { shipId: f.id, good: m.id, qty: qtyOf(`mk-${m.id}`, 5), side: 'sell', expectPrice: m.sell }), !held(m.id) || !m.demand)))))));
+          el('td', {}, quantityActions(`mk-${m.id}`, `${m.label} quantity`, 1, [
+            {
+              label: 'Buy', price: m.buy, limit: Math.min(999, m.stock, f.stats.capacity - f.cargoUsed, Math.floor(ui.status.gold / m.buy)),
+              run: (qty) => act('shipyard.trade', { shipId: f.id, good: m.id, qty, side: 'buy', expectPrice: m.buy }),
+            },
+            {
+              label: 'Sell', price: m.sell, limit: Math.min(999, held(m.id), m.demand),
+              run: (qty) => act('shipyard.trade', { shipId: f.id, good: m.id, qty, side: 'sell', expectPrice: m.sell }),
+            },
+          ]))))));
     return wrap;
   }
 
@@ -248,6 +275,10 @@ export function install(api) {
       el('dl', { class: 'tsv-purse' }, el('dt', { text: 'Gold (with letters)' }), el('dd', { text: fmt(s.gold) }))));
     const tabs = s.port ? TABS : TABS.filter(([id]) => id === 'fleet' || id === 'board');
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'fleet';
+    const ship = selected();
+    if (ship && ui.tab !== 'fleet') {
+      wrap.append(el('p', { class: 'tsv-dim syd-readiness', text: `${ship.name} · ${ship.canSail || 'Ready to sail'}` }));
+    }
     wrap.append(el('div', { class: 'syd-tabs', role: 'tablist' }, tabs.map(([id, label]) => el('button', {
       type: 'button', role: 'tab', class: 'syd-tab', 'aria-selected': String(ui.tab === id), onclick: () => { ui.tab = id; rerender(); },
     }, label))));

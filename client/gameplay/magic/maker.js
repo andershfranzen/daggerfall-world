@@ -1,4 +1,4 @@
-import { ELEMENT_LABEL, TARGET_LABEL, magickaCost, statsOf } from './model.js';
+import { ELEMENT_LABEL, TARGET_LABEL, effectLines, magickaCost, statsOf } from './model.js';
 import { ICON_COUNT } from './art.js';
 
 const multiplier = { caster: 1, touch: 1, singleAtRange: 1.5, areaAroundCaster: 2, areaAtRange: 2.5 };
@@ -36,6 +36,7 @@ export function installMaker(api, el, icon) {
     }
     const templates = new Map(offer.effects.map((e) => [e.key, e]));
     const money = el('output', { class: 'mg-mana', 'aria-live': 'polite' });
+    const preview = el('div', { class: 'mg-preview', 'aria-label': 'Spell preview' });
     const error = el('p', { class: 'mg-bad', role: 'alert', hidden: true });
     const submit = el('button', { class: 'mg-btn mg-btn-primary', type: 'submit', text: 'Buy spell' });
     const form = el('form', { class: 'mg-maker', onsubmit: async (event) => {
@@ -59,8 +60,24 @@ export function installMaker(api, el, icon) {
       const effects = draft.effects.map(({ key, settings }) => ({ school: templates.get(key).school, gold: effectPrice(templates.get(key), settings) }));
       const price = Math.trunc(effects.reduce((sum, effect) => sum + effect.gold, 0) * multiplier[draft.targetType]);
       const cost = magickaCost({ targetType: draft.targetType, effects }, statsOf(api.state)?.skills);
-      money.textContent = effects.length ? `${price} gold · ${cost} magicka` : 'Choose an effect';
-      submit.disabled = busy || !draft.name.trim() || !effects.length;
+      const gold = api.state?.character?.gold;
+      const unaffordable = Number.isFinite(gold) && price > gold;
+      money.textContent = effects.length ? `${price} gold · ${cost} magicka${unaffordable ? ` · Need ${price - gold} more gold` : ''}` : 'Choose an effect';
+      preview.replaceChildren(
+        el('strong', { text: draft.name.trim() || 'Untitled spell' }),
+        el('span', { text: `${TARGET_LABEL[draft.targetType]} · ${ELEMENT_LABEL[draft.element]}` }),
+        ...draft.effects.map(({ key, settings }) => {
+          const template = templates.get(key);
+          const effect = {};
+          const n = (field) => settings[field] ?? 1;
+          for (const { group } of template.groups) {
+            effect[group] = group === 'magnitude'
+              ? { min: n('magnitudeBaseMin'), max: n('magnitudeBaseMax'), plusMin: n('magnitudePlusMin'), plusMax: n('magnitudePlusMax'), perLevel: n('magnitudePerLevel') }
+              : { base: n(`${group}Base`), plus: n(`${group}Plus`), perLevel: n(`${group}PerLevel`) };
+          }
+          return el('span', { text: [template.name, ...effectLines(effect)].join(' · ') });
+        }));
+      submit.disabled = busy || !draft.name.trim() || !effects.length || unaffordable;
     }
 
     function choice(label, field, labels) {
@@ -108,14 +125,16 @@ export function installMaker(api, el, icon) {
     if (draft.effects.length < 3) {
       const available = offer.effects.filter((e) => compatible(e, draft) && !draft.effects.some(({ key }) => key === e.key))
         .sort((a, b) => a.name.localeCompare(b.name));
+      const schools = [...new Set(available.map((e) => e.school))].sort();
       form.append(el('label', { class: 'mg-maker-control' }, 'Add an effect',
         el('select', { onchange: (e) => {
           if (!e.target.value) return;
           draft.effects.push({ key: e.target.value, settings: {} });
           api.refreshPanel('spellmaker');
-        } }, el('option', { value: '', text: 'Choose an effect' }), available.map((e) => el('option', { value: e.key, text: e.name })))));
+        } }, el('option', { value: '', text: 'Choose an effect' }), schools.map((school) => el('optgroup', { label: school },
+          available.filter((e) => e.school === school).map((e) => el('option', { value: e.key, text: e.name })))))));
     }
-    form.append(error, el('div', { class: 'mg-maker-buy' }, money, submit));
+    form.append(preview, error, el('div', { class: 'mg-maker-buy mg-maker-actions' }, money, submit));
     root.replaceChildren(form);
     updateCost();
   }, { watch: 'none' });

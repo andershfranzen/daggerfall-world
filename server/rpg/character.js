@@ -19,8 +19,9 @@ import { join } from 'node:path';
 import * as R from '../../client/gameplay/character/rules.js';
 import { parseClassCfg, CLASS_FILE_RE } from '../../client/gameplay/character/cfg.js';
 import * as K from '../../client/gameplay/character/classic.js';
+import { cleanPlayerName, PLAYER_NAME_HINT } from '../../client/lib/identity.js';
 import { isIndoors, recoveryPerHour } from '../../client/gameplay/atmosphere/calendar.js';
-import { BASES, MATERIALS, isTemplate, maxEncumbrance, templateForClassic } from './inventory.js';
+import { BASES, MATERIALS, describeTemplate, isTemplate, maxEncumbrance, templateForClassic } from './inventory.js';
 import { loadCatalogue, STARTING_SPELLS, FALLBACK_STARTING } from './magic/catalogue.js';
 
 const OGHMA_BONUS_POOL = 30; // DaggerfallCharacterSheetWindow.oghmaBonusPool
@@ -183,6 +184,18 @@ export function install(ctx) {
   const careers = ctx.careers ?? loadCareers(ctx.dataPath ?? ctx.config?.arena2Dir ?? process.env.DFW_ARENA2 ?? null, ctx.log ?? console);
   const classic = ctx.classicData !== undefined ? ctx.classicData : loadClassicData(ctx.dataPath ?? ctx.config?.arena2Dir ?? process.env.DFW_ARENA2 ?? null, ctx.log ?? console);
   const hasBiography = !!classic?.biogs.size;
+  const biographyItemNames = {};
+  for (const biog of classic?.biogs.values() ?? []) {
+    for (const { answers } of biog.questions) {
+      for (const { effects } of answers) {
+        for (const item of K.digestBiogEffects(effects).items) {
+          const template = biogItemTemplate(item);
+          biographyItemNames[K.biogItemKey(item)] = template ? describeTemplate(template).name : null;
+        }
+      }
+    }
+  }
+  const creationData = { biography: hasBiography, biographyItemNames };
   const live = new Map();
   const services = (ctx.services ??= {});
 
@@ -242,7 +255,7 @@ export function install(ctx) {
       lastSkillCheck: personalMinutes(p),
       lastTraining: null,
       biography: null,
-      classicData: { biography: hasBiography },
+      classicData: created ? { biography: hasBiography } : creationData,
       draft: null,
     };
   }
@@ -280,7 +293,7 @@ export function install(ctx) {
     for (const k of Object.keys(ch.skillUses)) if (!(k in R.SKILL_INDEX)) delete ch.skillUses[k];
     ch.version = VERSION;
     ch.created = ch.created === true;
-    ch.name = R.cleanCharacterName(ch.name) ?? p.name;
+    ch.name = cleanPlayerName(ch.name) ?? p.name;
     if (!R.RACE_BY_NAME[ch.race]) ch.race = R.DEFAULT_RACE;
     if (!R.GENDERS.includes(ch.gender)) ch.gender = 'Male';
     if (!R.REFLEXES.includes(ch.reflexes)) ch.reflexes = 'Average';
@@ -301,7 +314,7 @@ export function install(ctx) {
     if (ch.oghmaBonus > ch.bonusPoints) ch.oghmaBonus = ch.bonusPoints;
     ch.recentlyRaised = Array.isArray(ch.recentlyRaised) ? ch.recentlyRaised.filter((s) => s in R.SKILL_INDEX).slice(0, 35) : [];
     ch.biography = sanitizeBiography(ch.biography);
-    ch.classicData = { biography: hasBiography };
+    ch.classicData = ch.created ? { biography: hasBiography } : creationData;
     if (ch.draft && !validDraft(ch.draft)) ch.draft = null;
     ch.draft ??= null;
     ch.lastSkillCheck = clampInt(ch.lastSkillCheck, 0, Number.MAX_SAFE_INTEGER, personalMinutes(p));
@@ -864,8 +877,8 @@ export function install(ctx) {
     const career = d.custom ?? careers[d.className];
     if (!career) throw new Error('Your class is no longer available. Choose again.');
     if (!isPlainObject(args)) throw new Error('Invalid character.');
-    const name = args.name == null ? R.cleanCharacterName(p.name) : R.cleanCharacterName(args.name);
-    if (!name) throw new Error('Enter a name using letters, spaces, apostrophes or hyphens (up to 24).');
+    const name = cleanPlayerName(args.name ?? p.name);
+    if (!name) throw new Error(PLAYER_NAME_HINT);
     if (!R.RACE_BY_NAME[args.race]) throw new Error('Choose a race.');
     if (!R.GENDERS.includes(args.gender)) throw new Error('Choose a gender.');
     const reflexes = args.reflexes ?? 'Average';

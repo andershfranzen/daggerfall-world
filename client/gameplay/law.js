@@ -188,21 +188,23 @@ export function install(api) {
 
   api.registerPanel(PANEL_ID, 'Law', (root) => {
     const s = lawSummary(law());
-    root.replaceChildren(el('div', { class: 'law-page' },
-      el('h3', { class: 'law-h', text: 'Standing with the law' }),
-      s.reps.length
-        ? el('dl', { class: 'law-reps' }, s.reps.flatMap((r) => [el('dt', { text: r.region }), el('dd', { class: r.value < 0 ? 'law-bad' : 'law-good', text: r.value > 0 ? `+${r.value}` : String(r.value) })]))
-        : el('p', { class: 'law-dim', text: 'No region has an opinion of you yet.' }),
+    const localRegion = api.state?.character?.region ?? null;
+    const local = s.reps.find(({ region }) => region === localRegion);
+    root.replaceChildren(el('div', { class: 'law-page menu-compact' },
+      el('h3', { class: 'law-h', text: s.charge ? 'Active charge' : 'No active charge' }),
+      s.charge ? el('p', {}, `${s.charge.crime} in ${s.charge.region} · ${s.charge.stage}.`) : null,
+      local ? el('p', { class: 'law-dim', text: `${local.region} standing ${local.value > 0 ? '+' : ''}${local.value}` }) : null,
       s.banished.length ? el('p', { class: 'law-bad', text: `Banished from ${s.banished.join(', ')}.` }) : null,
-      el('h3', { class: 'law-h', text: 'Open charge' }),
-      s.charge ? el('p', {}, `${s.charge.crime} in ${s.charge.region} — ${s.charge.stage}.`) : el('p', { class: 'law-dim', text: 'None.' }),
+      s.reps.length ? el('details', {},
+        el('summary', { text: 'Regional standing' }),
+        el('dl', { class: 'law-reps' }, s.reps.flatMap((r) => [el('dt', { text: r.region }),
+          el('dd', { class: r.value < 0 ? 'law-bad' : 'law-good', text: r.value > 0 ? `+${r.value}` : String(r.value) })]))) : null,
       s.prison ? el('p', { class: 'law-bad', text: `Serving ${s.prison.days} days in ${s.prison.region}: ${s.prison.left} left.` }) : null,
       el('h3', { class: 'law-h', text: 'Verdicts' }),
       s.history.length
         ? el('ul', { class: 'law-history' }, s.history.map((h) => el('li', {}, `${h.crime}, ${h.region}: ${h.verdict}`,
           h.fine ? `, fined ${h.fine} gold` : '', h.days ? `, ${h.days} days in prison` : '')))
         : el('p', { class: 'law-dim', text: 'A clean record.' }),
-      el('p', { class: 'law-dim law-small', text: 'Steal mode (F1): G on a person picks a pocket; G at a locked door picks the lock; G inside a shop looks at the shelves.' }),
     ));
   }, { watch: (st) => st?.character?.law ?? null });
   drawMode();

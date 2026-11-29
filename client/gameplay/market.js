@@ -109,6 +109,7 @@ export function createDefaultMarketUiState(overrides = {}) {
     listForm: { itemId: '', quantity: 1, unitPrice: 25, durationHours: 168 },
     auctionForm: { itemId: '', startPrice: 50, reservePrice: '', buyoutPrice: '', durationHours: 24 },
     orderForm: { template: 'arrow', quantity: 50, unitPrice: 3, durationHours: 168 },
+    formOpen: false,
     ...overrides,
   };
 }
@@ -116,6 +117,24 @@ export function createDefaultMarketUiState(overrides = {}) {
 /**
  * Pure DOM renderer for the Player Market Board & House Trader UI.
  */
+const MARKET_RESULTS = {
+  'market.list': 'Listing posted.',
+  'market.buy': 'Purchased. Collect your goods in My activity.',
+  'market.cancel': 'Listing cancelled.',
+  'market.auction.create': 'Auction posted.',
+  'market.auction.bid': 'Bid placed.',
+  'market.auction.buyout': 'Auction won. Collect your goods in My activity.',
+  'market.auction.cancel': 'Auction cancelled.',
+  'market.order.create': 'Buy order funded.',
+  'market.order.fill': 'Order filled.',
+  'market.order.cancel': 'Order cancelled.',
+  'market.claim': 'Claim collected.',
+  'market.claimAll': 'Available claims collected.',
+  'market.trader.assign': 'Listing assigned to the trader.',
+  'market.trader.detach': 'Listing removed from the trader.',
+  'market.trader.buy': 'Purchased. Collect your goods in My activity.',
+};
+
 export function renderMarketPanel(root, ui, actions = {}) {
   if (!root) return;
   const nowMs = ui.nowMs || Date.now();
@@ -134,7 +153,7 @@ export function renderMarketPanel(root, ui, actions = {}) {
   const boardSub = ui.tab === 'trader' && ui.trader?.trader
     ? `${ui.trader.trader.town || 'Town'}, ${ui.trader.trader.region || 'Iliac Bay'} · Shared Escrow Ledger`
     : (ui.board
-      ? `${ui.board.town}, ${ui.board.region} · 2% Listing Fee · 5% Sale Tax · Durable Escrow`
+      ? `${ui.board.town}, ${ui.board.region} · 2% listing fee · 5% sale tax`
       : 'Visit a town market board to commit trades, bids, or collect claims');
 
   wrap.append(
@@ -169,10 +188,10 @@ export function renderMarketPanel(root, ui, actions = {}) {
 
   // 2. Sub-Tab Strip
   const tabs = [
-    { id: 'browse', label: 'Fixed-Price', count: ui.browse?.total ?? 0 },
+    { id: 'browse', label: 'Browse', count: ui.browse?.total ?? 0 },
     { id: 'auctions', label: 'Timed Auctions', count: ui.auctions?.total ?? 0 },
     { id: 'orders', label: 'Buy Orders', count: ui.orders?.total ?? 0 },
-    { id: 'my', label: 'My Listings & Claims', count: pendingClaimsCount, alert: pendingClaimsCount > 0 },
+    { id: 'my', label: 'My activity', count: pendingClaimsCount, alert: pendingClaimsCount > 0 },
     { id: 'trader', label: 'House Trader', count: ui.trader?.items?.length ?? 0 },
   ];
   wrap.append(
@@ -520,7 +539,12 @@ function renderBrowseView(ui, actions, eligibleInventory, gold, nowMs) {
     ),
   );
 
-  return el('div', { class: 'mkt-grid-2' }, listingsPanel, createPanel);
+  return el('div', { class: `mkt-board-layout${ui.formOpen ? ' is-form-open' : ''}` },
+    listingsPanel,
+    el('div', { class: 'mkt-create' },
+      el('button', { type: 'button', class: 'mkt-btn', 'aria-expanded': String(ui.formOpen),
+        'data-focus-key': 'market-toggle-form', onclick: () => actions.onToggleForm?.() }, ui.formOpen ? 'Close form' : 'Post a listing'),
+      ui.formOpen ? createPanel : null));
 }
 
 function renderAuctionsView(ui, actions, eligibleInventory, gold, nowMs) {
@@ -731,7 +755,12 @@ function renderAuctionsView(ui, actions, eligibleInventory, gold, nowMs) {
     ),
   );
 
-  return el('div', { class: 'mkt-grid-2' }, listPanel, createPanel);
+  return el('div', { class: `mkt-board-layout${ui.formOpen ? ' is-form-open' : ''}` },
+    listPanel,
+    el('div', { class: 'mkt-create' },
+      el('button', { type: 'button', class: 'mkt-btn', 'aria-expanded': String(ui.formOpen),
+        'data-focus-key': 'market-toggle-form', onclick: () => actions.onToggleForm?.() }, ui.formOpen ? 'Close form' : 'Start an auction'),
+      ui.formOpen ? createPanel : null));
 }
 
 function renderOrdersView(ui, actions, eligibleInventory, gold, nowMs) {
@@ -911,7 +940,12 @@ function renderOrdersView(ui, actions, eligibleInventory, gold, nowMs) {
     ),
   );
 
-  return el('div', { class: 'mkt-grid-2' }, listPanel, createPanel);
+  return el('div', { class: `mkt-board-layout${ui.formOpen ? ' is-form-open' : ''}` },
+    listPanel,
+    el('div', { class: 'mkt-create' },
+      el('button', { type: 'button', class: 'mkt-btn', 'aria-expanded': String(ui.formOpen),
+        'data-focus-key': 'market-toggle-form', onclick: () => actions.onToggleForm?.() }, ui.formOpen ? 'Close form' : 'Post a buy order'),
+      ui.formOpen ? createPanel : null));
 }
 
 function renderMyView(ui, actions, nowMs) {
@@ -1252,24 +1286,58 @@ export function mountMarketPanel(root, api, initialState = {}) {
 
   const refreshActiveTab = () => {
     if (!api?.act) return;
-    if (ui.tab === 'browse') api.act('market.browse', ui.filters);
-    else if (ui.tab === 'auctions') api.act('market.auctions', { q: ui.filters.q, group: ui.filters.group, region: ui.filters.region });
-    else if (ui.tab === 'orders') api.act('market.orders', { q: ui.filters.q, group: ui.filters.group, region: ui.filters.region });
-    else if (ui.tab === 'my') api.act('market.my', {});
+    if (ui.tab === 'browse') api.act('market.browse', ui.filters, { quiet: true });
+    else if (ui.tab === 'auctions') api.act('market.auctions', { q: ui.filters.q, group: ui.filters.group, region: ui.filters.region }, { quiet: true });
+    else if (ui.tab === 'orders') api.act('market.orders', { q: ui.filters.q, group: ui.filters.group, region: ui.filters.region }, { quiet: true });
+    else if (ui.tab === 'my') api.act('market.my', {}, { quiet: true });
     else if (ui.tab === 'trader' && ui.trader?.trader) {
-      api.act('market.trader.browse', { houseId: ui.trader.trader.houseId, traderId: ui.trader.trader.traderId });
+      api.act('market.trader.browse', { houseId: ui.trader.trader.houseId, traderId: ui.trader.trader.traderId }, { quiet: true });
     }
   };
 
   const rerender = () => {
     ui.nowMs = Date.now();
     syncCharacterFromApi();
+    const active = root.contains(document.activeElement) ? document.activeElement : null;
+    const focus = active?.dataset?.focusKey;
+    const controls = 'input, select, textarea';
+    const control = active?.matches(controls) ? [...root.querySelectorAll(controls)].indexOf(active) : -1;
+    const caret = active?.selectionStart;
+    const end = active?.selectionEnd;
     renderMarketPanel(root, ui, actions);
+    const next = focus ? root.querySelector(`[data-focus-key="${CSS.escape(focus)}"]`) : root.querySelectorAll(controls)[control];
+    if (next) {
+      next.focus({ preventScroll: true });
+      if (caret != null) next.setSelectionRange(caret, end);
+    }
   };
 
+  let pending = null;
+  let browseTimer;
+  async function mutate(action, args = {}) {
+    if (pending) return;
+    const requestId = args.opKey ?? genOpKey('market');
+    pending = requestId;
+    ui.busy = true;
+    ui.notice = null;
+    rerender();
+    const result = await api?.act?.(action, { ...args, requestId }, { quiet: true });
+    if (pending !== requestId || result?.ok) return;
+    pending = null;
+    ui.busy = false;
+    ui.notice = { kind: 'error', text: result?.error || 'Market unavailable. Try again.' };
+    rerender();
+  }
+
   const actions = {
+    onToggleForm() {
+      ui.formOpen = !ui.formOpen;
+      rerender();
+    },
     onTab(tab) {
+      clearTimeout(browseTimer);
       ui.tab = tab;
+      ui.formOpen = false;
       ui.notice = null;
       rerender();
       refreshActiveTab();
@@ -1281,7 +1349,9 @@ export function mountMarketPanel(root, api, initialState = {}) {
     },
     onFilterChange(patch) {
       Object.assign(ui.filters, patch);
-      refreshActiveTab();
+      clearTimeout(browseTimer);
+      if ('q' in patch) browseTimer = setTimeout(refreshActiveTab, 240);
+      else refreshActiveTab();
       rerender();
     },
     onBuyQtyChange(id, qty) {
@@ -1309,84 +1379,55 @@ export function mountMarketPanel(root, api, initialState = {}) {
       rerender();
     },
     onCreateListing(payload) {
-      ui.busy = true;
-      api?.act?.('market.list', { ...payload, opKey: genOpKey('list') });
-      rerender();
+      mutate('market.list', { ...payload, opKey: genOpKey('list') });
     },
     onBuyListing(listing, quantity) {
-      ui.busy = true;
-      api?.act?.('market.buy', {
+      mutate('market.buy', {
         listingId: listing.id,
         quantity,
         expectedRev: listing.revision,
         expectedUnitPrice: listing.unitPrice,
         opKey: genOpKey('buy'),
       });
-      rerender();
     },
     onCancelListing(listingId) {
-      ui.busy = true;
-      api?.act?.('market.cancel', { listingId, opKey: genOpKey('cancel') });
-      rerender();
+      mutate('market.cancel', { listingId, opKey: genOpKey('cancel') });
     },
     onCreateAuction(payload) {
-      ui.busy = true;
-      api?.act?.('market.auction.create', { ...payload, opKey: genOpKey('auc') });
-      rerender();
+      mutate('market.auction.create', { ...payload, opKey: genOpKey('auc') });
     },
     onPlaceBid(auction, amount) {
-      ui.busy = true;
-      api?.act?.('market.auction.bid', { auctionId: auction.id, amount, opKey: genOpKey('bid') });
-      rerender();
+      mutate('market.auction.bid', { auctionId: auction.id, amount, opKey: genOpKey('bid') });
     },
     onBuyoutAuction(auction) {
-      ui.busy = true;
-      api?.act?.('market.auction.buyout', { auctionId: auction.id, opKey: genOpKey('buyout') });
-      rerender();
+      mutate('market.auction.buyout', { auctionId: auction.id, opKey: genOpKey('buyout') });
     },
     onCancelAuction(auctionId) {
-      ui.busy = true;
-      api?.act?.('market.auction.cancel', { auctionId, opKey: genOpKey('acancel') });
-      rerender();
+      mutate('market.auction.cancel', { auctionId, opKey: genOpKey('acancel') });
     },
     onCreateOrder(payload) {
-      ui.busy = true;
-      api?.act?.('market.order.create', { ...payload, opKey: genOpKey('ord') });
-      rerender();
+      mutate('market.order.create', { ...payload, opKey: genOpKey('ord') });
     },
     onFillOrder(order, itemId, quantity) {
-      ui.busy = true;
-      api?.act?.('market.order.fill', { orderId: order.id, itemId, quantity, expectedRev: order.revision, opKey: genOpKey('fill') });
-      rerender();
+      mutate('market.order.fill', { orderId: order.id, itemId, quantity, expectedRev: order.revision, opKey: genOpKey('fill') });
     },
     onCancelOrder(orderId) {
-      ui.busy = true;
-      api?.act?.('market.order.cancel', { orderId, opKey: genOpKey('ocancel') });
-      rerender();
+      mutate('market.order.cancel', { orderId, opKey: genOpKey('ocancel') });
     },
     onClaimOne(claimId) {
-      ui.busy = true;
-      api?.act?.('market.claim', { claimId, opKey: genOpKey('claim') });
-      rerender();
+      mutate('market.claim', { claimId, opKey: genOpKey('claim') });
     },
     onClaimAll() {
-      ui.busy = true;
-      api?.act?.('market.claimAll', {});
-      rerender();
+      mutate('market.claimAll', {});
     },
     onAssignTrader(listingId, trader) {
-      ui.busy = true;
-      api?.act?.('market.trader.assign', { listingId, houseId: trader.houseId, traderId: trader.traderId, opKey: genOpKey('tassign') });
-      rerender();
+      mutate('market.trader.assign', { listingId, houseId: trader.houseId, traderId: trader.traderId, opKey: genOpKey('tassign') });
     },
     onDetachTrader(listingId) {
-      ui.busy = true;
-      api?.act?.('market.trader.detach', { listingId, opKey: genOpKey('tdetach') });
-      rerender();
+      mutate('market.trader.detach', { listingId, opKey: genOpKey('tdetach') });
     },
     onBuyFromTrader(listing, trader, quantity) {
-      ui.busy = true;
-      api?.act?.('market.trader.buy', {
+      mutate('market.trader.buy', {
         listingId: listing.id,
         houseId: trader.houseId,
         traderId: trader.traderId,
@@ -1395,7 +1436,6 @@ export function mountMarketPanel(root, api, initialState = {}) {
         expectedUnitPrice: listing.unitPrice,
         opKey: genOpKey('tbuy'),
       });
-      rerender();
     },
   };
 
@@ -1421,9 +1461,17 @@ export function mountMarketPanel(root, api, initialState = {}) {
       ui.trader = ev;
       ui.tab = 'trader';
     } else if (ev.kind === 'market.result') {
+      const message = MARKET_RESULTS[ev.action];
+      if (!message) {
+        if (!ev.ok && !pending) ui.notice = { kind: 'error', text: ev.error || 'Could not refresh the market.' };
+        rerender();
+        return;
+      }
+      if (pending !== ev.requestId) return;
+      pending = null;
       ui.busy = false;
       if (ev.ok) {
-        ui.notice = { kind: 'info', text: 'Market transaction committed.' };
+        ui.notice = { kind: 'info', text: message };
         refreshActiveTab();
       } else if (ev.code === 'STALE_QUOTE' || ev.code === 'STALE_PRICE' || ev.code === 'INSUFFICIENT_STOCK') {
         ui.notice = { kind: 'stale', text: ev.error || 'Quote changed; refresh and confirm.', freshQuote: ev.freshQuote };
@@ -1438,10 +1486,13 @@ export function mountMarketPanel(root, api, initialState = {}) {
 
   return {
     state: ui,
+    attach(next) { root = next; rerender(); },
     rerender,
     refresh: refreshActiveTab,
     handleEvent,
     resetPrivateState() {
+      clearTimeout(browseTimer);
+      pending = null;
       ui.my = createDefaultMarketUiState().my;
       ui.trader = null;
       ui.notice = null;
@@ -1461,9 +1512,10 @@ export function install(api) {
 
   const ensureMounted = (root) => {
     container = root;
-    mounted = mountMarketPanel(root, api);
+    if (mounted) mounted.attach(root);
+    else mounted = mountMarketPanel(root, api);
     mounted.refresh();
-    api.act?.('market.my', {});
+    api.act?.('market.my', {}, { quiet: true });
   };
 
   api.on?.('event', (ev) => {
@@ -1485,7 +1537,7 @@ export function install(api) {
   api.on?.('characterChange', () => mounted?.resetPrivateState());
   api.on?.('disconnect', () => mounted?.resetPrivateState());
 
-  api.registerPanel?.(PANEL, 'Market', (root) => ensureMounted(root));
+  api.registerPanel?.(PANEL, 'Market', ensureMounted, { watch: 'none' });
 
   return {
     openMarket(tab = 'browse') {

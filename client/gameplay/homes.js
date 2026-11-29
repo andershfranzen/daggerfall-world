@@ -69,8 +69,7 @@ export function renderHomesView(root, state, handlers = {}) {
   // Header bar
   const header = el('header', { class: 'hm-header' },
     el('div', { class: 'hm-title-wrap' },
-      el('h2', { class: 'hm-title', text: 'Personal Homes' }),
-      currentHome ? el('span', { class: 'hm-badge hm-badge-verdigris', text: `${currentHome.townName} · ${currentHome.region}` }) : null,
+      el('h2', { class: 'hm-title', text: currentHome ? `${currentHome.townName}, ${currentHome.region}` : 'Personal homes' }),
       activeHome ? el('span', { class: 'hm-badge hm-badge-ok', text: 'Inside Home' }) : null),
     el('div', { class: 'hm-badges' },
       el('span', { class: 'hm-badge', text: `Purse: ${overview?.gold ?? character?.gold ?? 0}g` }),
@@ -84,7 +83,7 @@ export function renderHomesView(root, state, handlers = {}) {
     { id: 'guests', label: 'Guests & Access' },
     { id: 'storage', label: 'Storage Chests' },
   ];
-  const tabBar = el('nav', { class: 'hm-tabs', role: 'tablist', 'aria-label': 'Homes sections' },
+  const tabBar = !owned.length ? null : el('nav', { class: 'hm-tabs', role: 'tablist', 'aria-label': 'Homes sections' },
     tabs.map((t) => el('button', {
       type: 'button',
       role: 'tab',
@@ -100,8 +99,12 @@ export function renderHomesView(root, state, handlers = {}) {
   if (!overview) {
     body.push(el('section', { class: 'hm-card' },
       el('p', { class: 'hm-note', text: 'Loading home deeds and estate records…' })));
-  } else if (tab === 'overview') {
-    body.push(renderOverviewTab({ overview, owned, currentHome, activeHome, saleQuote, act, patch }));
+  } else if (tab === 'overview' || !owned.length) {
+    if (!owned.length) body.push(el('section', { class: 'hm-card menu-compact' },
+      el('h3', { class: 'hm-h', text: 'Your first home' }),
+      el('p', { class: 'hm-note', text: 'Buy a deed at a regional bank to furnish a home, invite guests, and store gear.' }),
+      handlers.openBank ? el('button', { type: 'button', class: 'hm-btn hm-btn-primary', onclick: handlers.openBank }, 'Find a bank') : null));
+    if (owned.length || overview.invitations?.length) body.push(renderOverviewTab({ overview, owned, currentHome, activeHome, saleQuote, act, patch }));
   } else if (!currentHome) {
     body.push(el('section', { class: 'hm-card' },
       el('h3', { class: 'hm-h', text: 'No Home Selected' }),
@@ -120,7 +123,7 @@ export function renderHomesView(root, state, handlers = {}) {
     }));
   }
 
-  root.replaceChildren(header, tabBar, live, ...body);
+  root.replaceChildren(...[header, tabBar, live, ...body].filter(Boolean));
 }
 
 function renderOverviewTab({ overview, owned, currentHome, activeHome, saleQuote, act, patch }) {
@@ -547,6 +550,7 @@ export function install(api) {
       { ...ui, character: api.state?.character ?? null },
       {
         act,
+        openBank: () => api.openPanel('townServices'),
         setState: (next) => {
           Object.assign(ui, next);
           rerender();

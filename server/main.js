@@ -3,6 +3,7 @@
 import { statSync, realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { createGameServer, DEFAULTS } from './game.js';
+import { PLAY_PATH } from './static.js';
 import { createAccounts, ACCOUNT_DEFAULTS } from './accounts.js';
 import { openPostgresChatLog } from './chat-log.js';
 import { openPostgresHiscoresStore } from './hiscores/postgres-store.js';
@@ -156,7 +157,7 @@ const server = createGameServer({
   allowGuests,
   arena2Dir: arena2Dir(),
   wodPath: process.env.WOD_PATH || null,
-  // Loopback-only dev convenience: /play.html reads the installed ARENA2 without a folder pick
+  // Loopback-only dev convenience: /play reads the installed ARENA2 without a folder pick
   // (server/local-assets.js). Self-disables behind a proxy, with PUBLIC_ORIGIN/REQUIRE_HTTPS,
   // NODE_ENV=production, LOCAL_ASSETS=0, or a non-loopback HOST.
   localAssets: {
@@ -182,8 +183,8 @@ try {
   console.log(`database: ${usingPostgresGame ? redactDbUrl(databaseUrl) : server.config.dbPath}`);
   console.log(`accounts: ${usingPostgresAccounts ? redactDbUrl(accountsUrl) : accounts.config.dbPath}${allowGuests ? ' (guest entry enabled for development)' : ''}`);
   if (server.config.arena2Dir) console.log(`game data: ${server.config.arena2Dir} (read-only)`);
-  if (server.localAssets?.enabled) console.log(`local game files: ${server.localAssets.dir} offered to /play.html on this loopback origin only (${server.localAssets.reason}; LOCAL_ASSETS=0 to disable)`);
-  console.log(`game: http://${host}:${addr.port}/play.html`);
+  if (server.localAssets?.enabled) console.log(`local game files: ${server.localAssets.dir} offered to ${PLAY_PATH} on this loopback origin only (${server.localAssets.reason}; LOCAL_ASSETS=0 to disable)`);
+  console.log(`game: http://${host}:${addr.port}${PLAY_PATH}`);
   if (!['127.0.0.1', '::1', 'localhost'].includes(server.config.host) && !accounts.config.trustProxy) {
     console.warn('warning: bound to a non-loopback address without TRUST_PROXY; serve it behind a TLS reverse proxy (docs/public-hosting.md)');
   }

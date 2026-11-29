@@ -36,7 +36,7 @@ export function renderSheet(root, ch, ctl) {
       h('p', { class: 'cc-level' }, h('span', null, `Level ${ch.level}`),
         h('span', { class: 'cc-level-track', role: 'progressbar', 'aria-label': 'Progress to next level', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round(progress * 100) },
           h('span', { class: 'cc-level-fill', style: { width: `${Math.round(progress * 100)}%` } }))),
-      h('p', { class: 'cc-note' }, `Reflexes ${ch.reflexes}`),
+      h('p', { class: 'cc-note' }, `Combat pace · ${ch.reflexes}`),
       resistances.length ? h('p', { class: 'cc-note' }, resistances.join(' · ')) : null),
     h('div', { class: 'cc-vitals' },
       bar('health', ch.health, ch.maxHealth, 'Health'),
@@ -58,7 +58,7 @@ export function renderSheet(root, ch, ctl) {
         const live = ch.effectiveAttributes?.[a] ?? base;
         return h('tr', null, h('th', { title: a }, a),
           h('td', { title: live !== base ? `Base ${base}` : null }, live !== base ? `${live} (${base})` : String(base)),
-          h('td', { class: 'cc-mod' }, fmtMod(R.attributeModifier(live))));
+          h('td', { class: 'cc-mod', 'data-zero': String(!R.attributeModifier(live)) }, fmtMod(R.attributeModifier(live))));
       }))),
     lv ? h('div', { class: 'cc-row' },
       button('Accept', () => ctl.submitLevel(), { class: 'btn btn-primary', disabled: !!lv.problem() || ctl.busy }),
@@ -82,7 +82,7 @@ export function renderSheet(root, ch, ctl) {
       h('td', { class: 'cc-skill-val' }, `${value}%`),
       h('td', { class: 'cc-skill-prog' }, value >= ceiling
         ? h('span', { title: `Skill limit ${ceiling}%` }, 'Capped')
-        : h('span', { class: 'cc-mini-track', title: `${pct}% toward the next point` }, h('span', { class: 'cc-mini-fill', style: { width: `${pct}%` } }))));
+        : h('span', { class: 'cc-mini-track', role: 'progressbar', 'aria-label': `${s} progress`, 'aria-valuenow': pct, title: `${pct}% toward the next point` }, h('span', { class: 'cc-mini-fill', style: { width: `${pct}%` } }))));
   });
   const skills = h('section', { class: 'cc-skills' },
     h('div', { class: 'cc-tabs', role: 'tablist', 'aria-label': 'Skill groups' },

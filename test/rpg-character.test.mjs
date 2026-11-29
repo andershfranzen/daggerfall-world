@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { install, loadCareers, SKILL_CHECK_MS, REROLL_COOLDOWN_MS } from '../server/rpg/character.js';
 import * as R from '../client/gameplay/character/rules.js';
+import { PLAYER_NAME_HINT } from '../client/lib/identity.js';
 import { encodeClassCfg, parseClassCfg } from '../client/gameplay/character/cfg.js';
 
 function seeded(seed = 1) {
@@ -210,8 +211,8 @@ test('the server rejects totals, pools and choices it did not roll', () => {
   bad({ gender: 'x' }, /Choose a gender/);
   bad({ reflexes: 'Instant' }, /reflexes/);
   bad({ faceIndex: 99 }, /face/);
-  bad({ name: '<script>' }, /Enter a name/);
-  bad({ name: '' }, /Enter a name/);
+  bad({ name: '<script>' }, { message: PLAYER_NAME_HINT });
+  bad({ name: '' }, { message: PLAYER_NAME_HINT });
   // Client-supplied derived values are ignored entirely.
   h.act(p, 'character.create', { ...ok, ...good, level: 50, maxHealth: 9999, health: 9999, skillUses: { 'Long Blade': 20000 }, created: false });
   const ch = p.rpg.character;

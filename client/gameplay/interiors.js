@@ -388,12 +388,32 @@ export function install(api, opts = {}) {
       root.append(e, retry);
     }
     const near = S.near;
+    if (!near && p?.kind === 'dungeon') {
+      const card = document.createElement('section');
+      card.className = 'menu-compact';
+      const map = document.createElement('button');
+      map.type = 'button';
+      map.className = 'btn btn-primary';
+      map.textContent = 'Find the exit on Automap';
+      map.addEventListener('click', () => api.openPanel('automap'));
+      card.append(h, info, map);
+      root.replaceChildren(card);
+      return;
+    }
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.disabled = !near;
     btn.textContent = near ? (near.portalId ? `Enter: ${near.label}` : near.label) : 'No door within reach';
     btn.addEventListener('click', () => { if (S.near) use(S.near); });
-    root.append(btn);
+    if (near) root.append(btn);
+    if (p?.kind === 'town' && api.getPanel('townServices')) {
+      const services = document.createElement('button');
+      services.type = 'button';
+      services.className = 'btn';
+      services.textContent = 'Find town services';
+      services.addEventListener('click', () => api.openPanel('townServices'));
+      root.append(services);
+    }
     if (near?.locked) {
       const pick = document.createElement('button');
       pick.type = 'button';

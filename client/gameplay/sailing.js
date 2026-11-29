@@ -331,7 +331,8 @@ export function install(api) {
       : s.own && s.port && s.own.docked && s.own.docked !== s.port.id ? `Your ship is made fast at ${s.ports.find((p) => p.id === s.own.docked)?.name ?? 'another port'}.`
         : s.own && !s.own.docked ? 'Your ship is at sea.' : null;
     cols.append(box(v ? 'Aboard' : 'Harbour',
-      acts.length ? el('div', { class: 'tsv-row sail-wrap' }, acts.map((a) => actButton(a))) : dim('Nothing to do here.'),
+      acts.length ? el('div', { class: 'tsv-row sail-wrap' }, acts.map((a) => actButton(a)))
+        : dim('Find a port on the chart to board a ship or book passage.'),
       actButton({ id: 'chart', label: 'Open sea chart', run: () => api.openPanel('seaChart') }),
       harbourHint ? dim(harbourHint) : null,
       v && s.role === 'captain' ? dim('The hold and cabin chests are in Property & Transport while you stand in them.') : null));

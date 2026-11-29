@@ -304,3 +304,21 @@
 .inv-book-page { max-height: 18rem; overflow-y: auto; padding: .6rem .8rem; border: 1px solid var(--inv-line); border-radius: var(--inv-r); background: var(--inv-bg); line-height: 1.45; }
 .inv-book-page p { margin: 0; white-space: pre-wrap; }
 .inv-book-count { align-self: center; opacity: .8; }
+
+.inv-mobile-nav, .inv-details-back { display: none; }
+.inv-sort { max-width: 9.5rem; min-height: 2rem; }
+.inv-status { min-height: 1.2em; }
+@media (max-width: 640px) {
+  .inv-mobile-nav { display: flex; gap: 0.5rem; }
+  .inv-mobile-nav .btn, .inv-details-back { min-height: 2.65rem; }
+  .inv-mobile-nav .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-bg); }
+  .inv-root .inv-layout { display: block; }
+  .inv-layout > :is(.inv-equip, .inv-pack, .inv-side) { display: none; }
+  .inv-root[data-inventory-view="pack"] .inv-pack,
+  .inv-root[data-inventory-view="equipment"] .inv-equip,
+  .inv-root[data-inventory-view="details"] .inv-side { display: grid; }
+  .inv-root[data-inventory-view="details"] .inv-mobile-nav { display: none; }
+  .inv-details-back { display: block; justify-self: start; }
+  .inv-root .inv-bar { position: sticky; inset-block-end: 0; z-index: 1; background: #202731; }
+  .inv-list .inv-row { min-height: 2.7rem; }
+}

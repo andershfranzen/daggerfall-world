@@ -124,18 +124,14 @@ export function install(api) {
     if (!a) { wrap.append(dim('Waiting for the harbourmaster…')); into.replaceChildren(wrap); return; }
     const cols = el('div', { class: 'tsv-cols' });
 
-    cols.append(box('Standing', a.regions.length ? el('ul', { class: 'tsv-list adm-regions' }, a.regions.map((r) => el('li', { 'data-region': r.region },
-      el('span', { class: 'tsv-name', text: `${r.region}: ${r.title}` }),
-      el('span', { class: 'tsv-dim', text: ` ${r.standing}${r.next ? ` (${r.next.wanting} to ${r.next.title})` : ''}` }),
-      r.notoriety ? el('span', { class: 'adm-notoriety', title: `Notoriety ${r.notoriety}`, style: `color:${r.hunted ? STANCE_COLOURS.hostile : STANCE_COLOURS.safe}`, text: ` ${anchorsText(r.anchors)}${r.hunted ? ' hunted' : ''}` }) : null)))
-      : dim('No crown knows your name at sea yet.')));
-
     cols.append(box(`Contracts (${a.contracts.length}/${a.max})`, a.contracts.length ? el('ul', { class: 'tsv-list adm-contracts' }, a.contracts.map((c) => el('li', { 'data-contract': c.id, 'data-status': c.status },
       el('div', { class: 'tsv-name', text: c.title }), dim(c.words), dim(`${c.progress} · ${c.left} · ${c.pay} gp`),
       el('div', { class: 'tsv-row' },
         c.status === 'done' && a.board ? button(`claim:${c.id}`, `Claim ${c.pay} gp`, 'admiralty.claim', { contractId: c.id }, true) : null,
         button(`abandon:${c.id}`, c.status === 'void' ? 'Strike off' : 'Give up', 'admiralty.abandon', { contractId: c.id })))))
-      : dim('No contracts. Harbourmasters post bounties, pirate hunts and spyglass surveys.')));
+      : el('div', { class: 'tsv-row' },
+        dim('No active contracts. Find a harbourmaster to take one.'),
+        el('button', { type: 'button', class: 'tsv-btn', text: 'Find a harbour', onclick: () => api.openPanel('seaChart') }))));
 
     if (a.board) {
       cols.append(box(`Board · ${a.board.portName}`, a.board.refused ? el('p', { class: 'adm-refused', style: `color:${STANCE_COLOURS.hostile}`, text: a.board.refused })
@@ -157,7 +153,7 @@ export function install(api) {
     }
 
     const contacts = S.contacts.filter((c) => c.kind !== 'player' || c.id);
-    cols.append(box('Spyglass', S.glass ? el('p', { class: 'adm-glass', 'data-know': S.glass.know, style: S.glass.stance ? `border-left:3px solid ${STANCE_COLOURS[S.glass.stance]};padding-left:6px` : null, text: S.glass.error ?? glassWords(S.glass) }) : null,
+    if (S.glass || contacts.length) cols.append(box('Spyglass', S.glass ? el('p', { class: 'adm-glass', 'data-know': S.glass.know, style: S.glass.stance ? `border-left:3px solid ${STANCE_COLOURS[S.glass.stance]};padding-left:6px` : null, text: S.glass.error ?? glassWords(S.glass) }) : null,
       contacts.length ? el('ul', { class: 'tsv-list adm-contacts' }, contacts.slice(0, 8).map((c) => el('li', {},
         el('span', { text: `${c.hull ?? 'ship'}${Number.isFinite(c.distance) ? ` · ${Math.round(c.distance)} m` : ''}` }),
         el('button', { type: 'button', class: 'tsv-btn', onclick: () => study(String(c.id)), text: 'Glass' }))))
@@ -171,6 +167,13 @@ export function install(api) {
         dim(`Contracts done: ${sum(L.contracts)} · failed: ${L.failed ?? 0} · earned: ${L.earned ?? 0} gp · plunder: ${L.plunder ?? 0} gp`)));
     }
     wrap.append(cols);
+    const standing = el('div', { class: 'tsv-cols' });
+    standing.append(box('Standing', a.regions.length ? el('ul', { class: 'tsv-list adm-regions' }, a.regions.map((r) => el('li', { 'data-region': r.region },
+      el('span', { class: 'tsv-name', text: `${r.region}: ${r.title}` }),
+      el('span', { class: 'tsv-dim', text: ` ${r.standing}${r.next ? ` (${r.next.wanting} to ${r.next.title})` : ''}` }),
+      r.notoriety ? el('span', { class: 'adm-notoriety', title: `Notoriety ${r.notoriety}`, style: `color:${r.hunted ? STANCE_COLOURS.hostile : STANCE_COLOURS.safe}`, text: ` ${anchorsText(r.anchors)}${r.hunted ? ' hunted' : ''}` }) : null)))
+      : dim('No crown knows your name at sea yet.')));
+    wrap.append(el('details', { class: 'tsv-box' }, el('summary', { text: 'Naval standing' }), standing));
     into.replaceChildren(wrap);
   }
   const draw = () => { if (api.panel === PANEL_ID && root?.isConnected) render(root); };

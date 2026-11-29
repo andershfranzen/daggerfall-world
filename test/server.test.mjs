@@ -303,10 +303,15 @@ test('website export and game client share one origin', async () => {
     r = await ok('/images/mark.svg', /^image\/svg/);
     assert.equal(r.headers['cache-control'], 'no-cache');
     // Game client wins for exact files and opts out of CDN/browser TTL caching so deploys land immediately.
-    const playRes = await ok('/play.html', /^text\/html/, undefined);
+    const playRes = await ok('/play', /^text\/html/);
     assert.match(playRes.body, /play/);
     assert.match(playRes.headers['cache-control'], /no-store/);
     assert.equal(playRes.headers['cdn-cache-control'], 'no-store');
+    for (const path of ['/play.html', '/play/']) {
+      const redirect = await get(port, path + '?place=town%3A123&guest=1');
+      assert.equal(redirect.status, 308);
+      assert.equal(redirect.headers.location, '/play?place=town%3A123&guest=1');
+    }
     const jsRes = await ok('/js/main.js', /^text\/javascript/);
     assert.match(jsRes.headers['cache-control'], /no-store/);
     assert.equal(jsRes.headers['cdn-cache-control'], 'no-store');
@@ -339,10 +344,10 @@ test('website export and game client share one origin', async () => {
 test('standalone game opens the launcher when there is no website export', async () => {
   const { server, port } = await startServer({ siteDir: join(tmp, 'no-such-site') });
   try {
-    assert.equal((await get(port, '/play.html')).status, 200);
-    const r = await get(port, '/');
+    assert.equal((await get(port, '/play')).status, 200);
+    const r = await get(port, '/?guest=1');
     assert.equal(r.status, 302);
-    assert.equal(r.headers.location, '/play.html');
+    assert.equal(r.headers.location, '/play?guest=1');
   } finally {
     await server.close();
   }
@@ -364,7 +369,7 @@ test('dev mode hands non-game requests and non-/ws upgrades to the website serve
   const { server, port } = await startServer({ website });
   try {
     assert.equal((await get(port, '/guide/')).body, 'next-dev');
-    assert.match((await get(port, '/play.html')).body, /play/); // game client still first
+    assert.match((await get(port, '/play')).body, /play/); // game client still first
     assert.equal((await get(port, '/ws')).status, 426);
     const hmr = new WebSocket(`ws://127.0.0.1:${port}/_next/webpack-hmr`);
     await new Promise((resolve) => hmr.once('error', resolve).once('close', resolve).once('open', resolve));

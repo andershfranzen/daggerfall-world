@@ -91,16 +91,15 @@ export function install(api) {
     const place = placeOf(c.location);
     const bank = bankHere();
     wrap.append(el('header', { class: 'tsv-head' },
-      el('div', {}, el('h2', { class: 'tsv-h', text: TITLE }),
-        el('p', { class: 'tsv-dim', text: bank ? `At ${bank.name}, ${place.region}.` : 'Stand at a bank door for loans, deeds and ships.' })),
+      el('div', {}, el('p', { class: 'tsv-dim', text: bank ? `At ${bank.name}, ${place.region}.` : 'Manage deeds, loans and transport.' })),
       el('dl', { class: 'tsv-purse' }, el('dt', { text: 'Gold carried' }), el('dd', { text: String(c.gold ?? 0) }),
         el('dt', { text: 'Account here' }), el('dd', { text: place ? String(c.townServices?.accounts?.[regionKey(place.region)]?.gold ?? 0) : '—' }))));
     const cols = el('div', { class: 'tsv-cols' });
     cols.append(bankSection(bank, place), transportSection());
     const homesShortcut = api.getPanel?.('homes')
       ? el('div', { class: 'tsv-row' },
-        button('Personal Homes (Furnishing, Guests & Chests)', () => api.openPanel('homes')),
-        api.getPanel?.('market') ? button('Player Market Board', () => api.openPanel('market')) : null)
+        button('Manage homes', () => api.openPanel('homes')),
+        bank ? null : button('Find a bank', () => api.openPanel('townServices')))
       : null;
     wrap.append(homesShortcut, cols, storesSection());
   }

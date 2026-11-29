@@ -221,18 +221,17 @@ body[data-talk] #chat-log, #hud-chat:has(> #hud-talk:not([hidden])) #chat-log { 
     max(0.8rem, env(safe-area-inset-bottom)) max(0.8rem, env(safe-area-inset-left));
   box-sizing: border-box;
 }
-/* One column: top bar (tabs + close) · optional sub-tabs · the page (head + body). */
+/* One column: categories, page header and content, then the message row. */
 #game-menu .menu-frame {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   width: min(72rem, 100%);
   height: min(50rem, 100%);
   min-height: 0;
 }
 #game-menu .menu-frame > .menu-topbar { grid-row: 1; }
-#game-menu .menu-frame > #menu-subtabs { grid-row: 2; }
-#game-menu .menu-frame > .menu-main { grid-row: 3; min-height: 0; }
+#game-menu .menu-frame > .menu-main { grid-row: 2; min-height: 0; }
 /* Markup without a top bar wrapper: the tabs still take the top row. */
 #game-menu .menu-frame > #menu-tabs { grid-row: 1; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border-subtle, rgba(145, 168, 198, 0.22)); }
 /* A page is the whole interface while open: the HUD chrome around the frame (top bar, docks,
@@ -369,10 +368,6 @@ body[data-journey] :is(canvas.fp-weapon, canvas.fp-spell, canvas.fp-horse) { dis
    so it is never squeezed under the log. Esc or its button closes it and the chat returns. */
 @media (max-height: 560px), (max-width: 640px) {
   #hud:has(#hud-popovers > aside:not([hidden])) :is(#hud-chat, #hud-toasts) { display: none; }
-}
-/* Phones by touch: the keyboard reference gives its top-bar slot to the place name. */
-@media (max-width: 640px) and (pointer: coarse) {
-  #hud-help-btn { display: none; }
 }
 
 /* Very narrow: the plaque gives way to the actions. */

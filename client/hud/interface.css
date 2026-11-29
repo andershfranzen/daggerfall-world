@@ -604,9 +604,6 @@ body[data-account="in"] #landing-title {
 body[data-account="in"] .panel-head .rule {
   margin: 8px auto 8px;
 }
-body[data-account="in"] .lede {
-  font-size: 0.96rem;
-}
 body[data-account="in"] #join-form {
   gap: 0.7rem;
   padding-bottom: 0.95rem;
@@ -686,16 +683,6 @@ body[data-account="out"] .panel-landing > #join-form:is(:hover, :focus-within) {
     0 -4px 0 #6fb6ff, 0 4px 0 #6fb6ff, -4px 0 0 #6fb6ff, 4px 0 0 #6fb6ff,
     0 -8px 0 #a9b4c6, 0 8px 0 #a9b4c6, -8px 0 0 #a9b4c6, 8px 0 0 #a9b4c6;
   margin: 0 8px;
-}
-
-.lede {
-  margin: 0 auto;
-  max-width: 42ch;
-  font-size: 1.08rem;
-  font-style: normal;
-  line-height: 1.45;
-  color: var(--text);
-  text-shadow: 2px 2px 0 #000;
 }
 
 /* Both lobby windows share the website's bevelled steel .window frame & equal height. */
@@ -1190,30 +1177,6 @@ body[data-account="out"] .panel-landing > #join-form:is(:hover, :focus-within) {
 .btn-danger:hover:not(:disabled) {
   background: linear-gradient(180deg, #b5424e 0 50%, #8a2e38 50% 100%);
   border-color: #ffc2c8 #2a0a0e #2a0a0e #ffc2c8;
-}
-
-/* Lobby What's New strip aligned with website steel frames */
-#screen-landing .whats-new {
-  margin-top: 0;
-}
-#screen-landing .whats-new-link {
-  padding: 0.7rem 1rem;
-  background: linear-gradient(rgba(26, 33, 45, 0.94), rgba(14, 18, 25, 0.96));
-  border: 2px solid;
-  border-color: var(--steel-1) var(--steel-3) var(--steel-3) var(--steel-1);
-  border-left: 5px solid var(--accent);
-  border-radius: 0;
-  box-shadow: 0 0 0 2px var(--edge), 4px 4px 0 2px rgba(0, 0, 0, 0.45);
-}
-#screen-landing .whats-new-link:hover,
-#screen-landing .whats-new-link:focus-visible {
-  border-color: var(--accent);
-  color: #fff;
-}
-#screen-landing .whats-new-badge {
-  background: linear-gradient(#2e6cc0 0 50%, #1c4a8e 50% 100%);
-  border: 1px solid #9fd0ff;
-  color: #fff;
 }
 
 /* --- loading / failure --- */
@@ -2249,10 +2212,8 @@ body:not([data-screen="game"]) #labels { display: none; }
   .panel-head #landing-title { animation: play-bit-rise 320ms steps(4) both; }
   .panel-head .rule { animation: play-bit-rise 280ms steps(3) 80ms both; }
   .panel-head .gem { animation: play-bit-gem 4.8s steps(4) infinite; }
-  .panel-head .lede { animation: play-bit-rise 280ms steps(3) 130ms both; }
   .panel-landing > .acct { animation: play-bit-rise 280ms steps(4) 170ms both; }
   .panel-landing > #join-form { animation: play-bit-rise 280ms steps(4) 220ms both; }
-  .panel-landing > .whats-new { animation: play-bit-rise 240ms steps(3) 270ms both; }
   .panel-status { animation: play-bit-rise 260ms steps(4) both; }
   .account-gate,
   #form-error,
@@ -2261,8 +2222,7 @@ body:not([data-screen="game"]) #labels { display: none; }
   #screen-landing .btn,
   #screen-landing .acct-btn,
   #screen-landing .acct-tab,
-  .play-site-nav .play-tab,
-  #screen-landing .whats-new-link {
+  .play-site-nav .play-tab {
     transition: color 120ms steps(2), background-color 120ms steps(2), border-color 120ms steps(2), transform 80ms steps(2);
   }
 }
@@ -2279,7 +2239,6 @@ body:not([data-screen="game"]) #labels { display: none; }
 @media (max-width: 640px) {
   :root { --deg-px: 1.25px; }
   #hud { font-size: calc(13px * var(--ui-scale, 1)); }
-  .lede { font-size: 1rem; }
   .play-site-bar-row { flex-wrap: wrap; padding: 6px 0; min-height: 48px; }
   .play-site-bar .play-brand { font-size: 24px; }
   .play-site-nav { width: 100%; overflow-x: auto; }

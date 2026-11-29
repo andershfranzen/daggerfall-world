@@ -194,21 +194,28 @@ export function install(api) {
       el('dl', { class: 'tsv-purse' }, el('dt', { text: 'Gold carried' }), el('dd', { text: String(ch.gold ?? 0) }),
         el('dt', { text: 'Account here' }), el('dd', { text: place ? String(ts().accounts?.[regionKey(place.region)]?.gold ?? 0) : '—' }))));
 
-    const contextualLinks = [
-      api.getPanel?.('market') ? el('button', { type: 'button', class: 'tsv-btn', onclick: () => api.openPanel('market') }, 'Market Board') : null,
-      api.getPanel?.('pvp') ? el('button', { type: 'button', class: 'tsv-btn', onclick: () => api.openPanel('pvp') }, 'Land PvP & Arena') : null,
-      api.getPanel?.('coopWorld') ? el('button', { type: 'button', class: 'tsv-btn', onclick: () => api.openPanel('coopWorld') }, 'Co-op & Delves') : null,
-    ].filter(Boolean);
-    if (contextualLinks.length) {
-      wrap.append(el('section', { class: 'tsv-box', 'aria-label': 'Town boards and halls' },
-        el('h3', { class: 'tsv-h4', text: 'Town Boards & Activities' }),
-        el('div', { class: 'tsv-row' }, contextualLinks)));
+    if (!place) {
+      wrap.append(el('section', { class: 'menu-compact' },
+        el('p', { text: 'Banks and smiths are in towns.' }),
+        el('button', { type: 'button', class: 'tsv-btn', onclick: () => api.openPanel('map') }, 'Open travel map')));
+      return;
     }
     wrap.append(countersSection(here));
     const cols = el('div', { class: 'tsv-cols' });
     cols.append(bankSection(bank, place));
     cols.append(repairSection(smith, place));
     wrap.append(cols);
+    const contextualLinks = [
+      api.getPanel?.('market') ? el('button', { type: 'button', class: 'tsv-btn', onclick: () => api.openPanel('market') }, 'Market Board') : null,
+      api.getPanel?.('pvp') ? el('button', { type: 'button', class: 'tsv-btn', onclick: () => api.openPanel('pvp') }, 'Land PvP & Arena') : null,
+      api.getPanel?.('coopWorld') ? el('button', { type: 'button', class: 'tsv-btn', onclick: () => api.openPanel('coopWorld') }, 'Co-op & Delves') : null,
+    ].filter(Boolean);
+    if (contextualLinks.length) {
+      wrap.append(el('details', { class: 'tsv-box' },
+        el('summary', { text: 'Town activities' }),
+        el('div', { class: 'tsv-row' }, contextualLinks)));
+    }
+
   }
 
   function statusLine() {
@@ -268,7 +275,7 @@ export function install(api) {
       sec.append(el('p', { class: 'tsv-dim', text: 'Stand at a bank door to deposit, withdraw or write letters of credit.' }));
     } else {
       const acct = s.accounts?.[regionKey(place.region)]?.gold ?? 0;
-      sec.append(el('p', { class: 'tsv-at-line', text: `At ${bank.name}. Balance in ${place.region}: ${acct} gold.` }));
+      sec.append(el('p', { class: 'tsv-at-line', text: `At ${bank.name}. Balance in ${place.region}: ${acct} gold. Carrying ${ch.gold ?? 0} gold.` }));
       sec.append(el('form', { class: 'tsv-row', onsubmit: (e) => { e.preventDefault(); const a = amountOf('deposit'); if (a) act('bank.deposit', { counterId: bank.id, amount: a }); } },
         numberInput('deposit', 'Gold to deposit', ch.gold), el('button', { type: 'submit', class: 'tsv-btn', disabled: ui.busy || !(ch.gold > 0) }, 'Deposit'),
         button('Deposit all', () => ch.gold > 0 && act('bank.deposit', { counterId: bank.id, amount: ch.gold }), !(ch.gold > 0))));

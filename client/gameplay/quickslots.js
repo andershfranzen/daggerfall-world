@@ -14,7 +14,6 @@ export const QUICKSLOT_COUNT = 8;
 export const HELP_PANEL_ID = 'help';
 export const HELP_PANEL_KEY = 'F5';
 const QUICKSLOT_STORAGE_PREFIX = 'dfw.quickslots.';
-const TUTORIAL_DISMISSED_KEY = 'dfw.tutorial.dismissed';
 const REST_MONSTER_RADIUS = 18;
 const MINUTES_PER_HOUR = 60;
 const MINUTES_PER_DAY = 1440;
@@ -265,7 +264,7 @@ export function dungeonWagonPrompt(state, camera, scene) {
 // ------------------------------------------------------------------ Privateer's Hold tutorial & searchable contextual Help
 
 /** Build Privateer's Hold opening tutorial steps dynamically reading active keyboard/controller bindings. */
-export function tutorialStepsFor(settings = null, { gamepadConnected = false } = {}) {
+export function tutorialStepsFor(settings = null, { gamepadConnected = false, touch = false } = {}) {
   const b = { ...DEFAULT_BINDINGS, ...(settings?.bindings ?? {}) };
   const mb = { ...DEFAULT_MOVE_BINDINGS, ...(settings?.moveBindings ?? {}) };
   const gp = { ...DEFAULT_GAMEPAD_SETTINGS.buttons, ...(settings?.gamepad?.buttons ?? {}) };
@@ -273,6 +272,13 @@ export function tutorialStepsFor(settings = null, { gamepadConnected = false } =
   const moveKeys = `${k(mb.moveForward)}/${k(mb.strafeLeft)}/${k(mb.moveBack)}/${k(mb.strafeRight)}`;
   const turnKeys = `${k(mb.turnLeft)}/${k(mb.turnRight)} or mouse look`;
   const padMove = 'Left Stick to move, Right Stick to look';
+  if (touch && !gamepadConnected) return [
+    { id: 'move', title: 'Movement & camera', body: 'Move with the left pad and drag the view to look around.' },
+    { id: 'combat', title: 'Your first fight', body: 'Tap Attack to draw your weapon, then tap to strike. Tap Cast to use your readied spell.' },
+    { id: 'interact', title: 'Doors & loot', body: 'Approach a door, chest or loot pile and tap Use.' },
+    { id: 'automap', title: 'Find the exit', body: 'Open Maps, then Automap. Follow the exit marker. Drag to pan and pinch to zoom.' },
+    { id: 'reconnect', title: 'Saving & help', body: 'Your progress saves automatically. Open System → Help for controls and tips.' },
+  ];
   return [
     {
       id: 'move',
@@ -376,8 +382,6 @@ export function install(api) {
     helpQuery: '',
     tutorialStep: 0,
     tutorialOpen: false,
-    tutorialDismissed: (() => { try { return storage?.getItem(TUTORIAL_DISMISSED_KEY) === '1'; } catch { return false; } })(),
-    lastRestWarnAt: 0,
     dom: { bar: null, picker: null, conv: null, tutorial: null },
   };
 
@@ -479,17 +483,30 @@ export function install(api) {
       return;
     }
     const candidates = quickslotCandidates(api.character);
+    const current = byId.get(S.slots[S.pickerSlot]?.itemId);
+    const group = (title, items) => items.length ? el('section', {},
+      el('h4', { class: 'qs-picker-group', text: title }),
+      el('ul', { class: 'qs-picker-list' }, items.map((it) => el('li', {},
+        el('button', {
+          type: 'button', class: 'qs-pick-item', 'aria-pressed': String(it.id === current?.id),
+          onclick: () => assignSlot(S.pickerSlot, it),
+        }, `${it.name ?? it.template}${it.quantity > 1 ? ` ×${it.quantity}` : ''}`))))) : null;
     S.dom.picker.hidden = false;
+    const slot = S.dom.bar.querySelector(`[data-slot="${S.pickerSlot + 1}"]`)?.getBoundingClientRect();
+    if (slot?.width) {
+      const w = Math.min(22 * 16, globalThis.innerWidth * 0.92);
+      const x = Math.max(w / 2 + 4, Math.min(slot.left + slot.width / 2, globalThis.innerWidth - w / 2 - 4));
+      S.dom.picker.style.left = `${x}px`;
+      S.dom.picker.style.bottom = `${Math.max(12, globalThis.innerHeight - slot.top + 8)}px`;
+    }
     S.dom.picker.replaceChildren(
       el('div', { class: 'qs-picker-head' },
         el('strong', { text: `Assign Quickslot ${S.pickerSlot + 1}` }),
         el('button', { type: 'button', class: 'btn btn-small', onclick: () => { S.pickerSlot = null; renderQuickslots(); }, text: '×' })),
-      candidates.length
-        ? el('ul', { class: 'qs-picker-list' }, ...candidates.map((it) => el('li', {},
-          el('button', {
-            type: 'button', class: 'qs-pick-item',
-            onclick: () => assignSlot(S.pickerSlot, it),
-          }, `${it.name ?? it.template}${it.quantity > 1 ? ` ×${it.quantity}` : ''} (${isWeaponItem(it) ? 'Weapon' : 'Consumable'})`))))
+      el('p', { class: 'qs-picker-current', text: current ? `Assigned: ${current.name ?? current.template}` : 'Unassigned' }),
+      candidates.length ? el('div', { class: 'qs-picker-items' },
+        group('Weapons', candidates.filter(isWeaponItem)),
+        group('Consumables', candidates.filter((it) => !isWeaponItem(it))))
         : el('p', { class: 'qs-picker-empty', text: 'No weapons or consumables in inventory.' }),
       el('div', { class: 'qs-picker-foot' },
         el('button', { type: 'button', class: 'btn btn-small', onclick: () => assignSlot(S.pickerSlot, null), text: 'Clear slot' })));
@@ -561,13 +578,19 @@ export function install(api) {
     S.dom.conv.replaceChildren(...chips);
 
     // 6. Updated Privateer's Hold opening tutorial prompt
-    const inPrivateers = /privateer/i.test(String(api.location ?? ''));
-    const showTut = (S.tutorialOpen || (inPrivateers && !S.tutorialDismissed)) && !api.modalOpen;
+    const showTut = S.tutorialOpen && !api.modalOpen;
     S.dom.tutorial.hidden = !showTut;
+    if (!showTut) S.tutorialSignature = null;
     if (showTut) {
-      const steps = tutorialStepsFor(settingsNow(), { gamepadConnected: document.body.hasAttribute('data-gamepad') });
+      const steps = tutorialStepsFor(settingsNow(), {
+        gamepadConnected: document.body.hasAttribute('data-gamepad'),
+        touch: settingsNow()?.touchControls || globalThis.matchMedia?.('(pointer: coarse)').matches,
+      });
       const idx = Math.max(0, Math.min(steps.length - 1, S.tutorialStep));
       const step = steps[idx];
+      const signature = JSON.stringify([idx, step]);
+      if (S.tutorialSignature === signature) return;
+      S.tutorialSignature = signature;
       S.dom.tutorial.replaceChildren(
         el('div', { class: 'tut-head' },
           el('strong', { text: `Opening Guide — ${step.title}` }),
@@ -581,9 +604,7 @@ export function install(api) {
             type: 'button', class: 'btn btn-small',
             onclick: () => {
               S.tutorialOpen = false;
-              S.tutorialDismissed = true;
-              try { storage?.setItem(TUTORIAL_DISMISSED_KEY, '1'); } catch { /* ignore */ }
-              renderConveniences();
+                  renderConveniences();
             },
             text: 'Dismiss',
           })));
@@ -593,9 +614,10 @@ export function install(api) {
   // ---- Searchable Contextual Help panel
 
   function renderHelpPanel(container) {
-    const entries = buildHelpEntries(settingsNow(), { location: api.location, readied: readiedOf(api.state) });
-    const filtered = filterHelpEntries(entries, S.helpQuery);
-    const steps = tutorialStepsFor(settingsNow(), { gamepadConnected: typeof document !== 'undefined' && document.body.hasAttribute('data-gamepad') });
+    const steps = tutorialStepsFor(settingsNow(), {
+      gamepadConnected: document.body.hasAttribute('data-gamepad'),
+      touch: settingsNow()?.touchControls || globalThis.matchMedia?.('(pointer: coarse)').matches,
+    });
 
     const searchInput = el('input', {
       id: 'help-search-input',
@@ -615,8 +637,10 @@ export function install(api) {
         target.replaceChildren(el('p', { class: 'menu-empty', text: `No help entries match "${S.helpQuery}".` }));
         return;
       }
-      target.replaceChildren(...matches.map((item) => el('article', { class: 'help-card', 'data-help-id': item.id },
-        el('div', { class: 'help-card-head' },
+      target.replaceChildren(...matches.map((item, index) => el('details', {
+        class: 'help-card', 'data-help-id': item.id, open: !!S.helpQuery || index === 0,
+      },
+        el('summary', { class: 'help-card-head' },
           el('span', { class: 'help-cat', text: item.category }),
           el('strong', { text: item.title }),
           el('kbd', { class: 'help-bind', text: item.binding })),
@@ -679,17 +703,7 @@ export function install(api) {
     renderConveniences();
     if (api.panel === HELP_PANEL_ID) api.refreshPanel(HELP_PANEL_ID);
   });
-  api.on('panel', ({ id, open } = {}) => {
-    if (id === 'rest' && open) {
-      const warns = restWarningsFor(api.state, api.camera);
-      const now = Date.now();
-      if (warns.length && now - S.lastRestWarnAt > 3000) {
-        S.lastRestWarnAt = now;
-        api.message(warns[0].text, { kind: warns[0].severity === 'danger' ? 'error' : 'info' });
-      }
-    }
-    renderConveniences();
-  });
+  api.on('panel', () => renderConveniences());
   let lastConvFrame = 0;
   api.on('frame', () => {
     const now = Date.now();

@@ -309,7 +309,7 @@ function renderArenaTab(view, h) {
           el('div', { class: 'pvp-stat' }, el('span', { class: 'pvp-stat-label', text: 'Losses' }), el('span', { class: 'pvp-stat-val', text: rating.losses })),
           el('div', { class: 'pvp-stat' }, el('span', { class: 'pvp-stat-label', text: 'Streak' }), el('span', { class: 'pvp-stat-val', text: rating.streak })),
         ),
-        el('p', { class: 'pvp-muted', text: `In Queue — Ranked: ${arena.queueCounts?.ranked ?? 0} · Practice: ${arena.queueCounts?.practice ?? 0}. Isolated arena scene with Elo persistence.` }),
+        el('p', { class: 'pvp-muted', text: `In Queue — Ranked: ${arena.queueCounts?.ranked ?? 0} · Practice: ${arena.queueCounts?.practice ?? 0}. Ranked matches affect your rating.` }),
         el('div', { class: 'pvp-actions' },
           arena.queue
             ? el('button', { class: 'pvp-btn is-danger', type: 'button', text: 'Leave Queue', onclick: () => h.act('pvp.arena.dequeue') })
@@ -468,7 +468,7 @@ function renderSiegeTab(view, h) {
       el('div', { class: 'pvp-stats' },
         el('div', { class: 'pvp-stat' }, el('span', { class: 'pvp-stat-label', text: 'Defenses' }), el('span', { class: 'pvp-stat-val is-verdigris', text: tenure.defenses ?? 0 })),
         el('div', { class: 'pvp-stat' }, el('span', { class: 'pvp-stat-label', text: 'Prestige' }), el('span', { class: 'pvp-stat-val is-gold', text: tenure.prestige ?? 0 })),
-        el('div', { class: 'pvp-stat' }, el('span', { class: 'pvp-stat-label', text: 'Heraldry' }), el('span', { class: 'pvp-stat-val', text: tenure.heraldry ?? 'Standard' })),
+        el('div', { class: 'pvp-stat' }, el('span', { class: 'pvp-stat-label', text: 'Heraldry' }), el('span', { class: 'pvp-stat-val', text: String(tenure.heraldry ?? 'Standard').replace(/^banner-/, '').replaceAll('-', ' ').replace(/^./, (c) => c.toUpperCase()) })),
       ),
       active ? [
         el('div', { class: 'pvp-vs' },
@@ -562,6 +562,12 @@ export function renderPvpPanel(container, view, handlers = {}) {
         }, t.label, badge);
       }),
     ),
+    el('p', { class: 'pvp-mode-summary', text: {
+      duel: 'Two nearby players · mutual consent · ends at 1 HP.',
+      arena: 'One-on-one matches · choose ranked or practice.',
+      district: 'Enter by choice · combat inside is open PvP. Check the entry rules before crossing.',
+      siege: 'Player orders contest Castle Gothway in scheduled team battles.',
+    }[view.tab] }),
     el('p', { class: 'pvp-status-line', text: view.status || '' }),
     view.tab === 'duel'
       ? renderDuelTab(view, h)

@@ -42,7 +42,6 @@
       <header class="panel-head">
         <h1 id="landing-title">Daggerfall <span class="w2">World</span></h1>
         <div class="rule" aria-hidden="true"><i class="gem"></i></div>
-        <p class="lede">Enter the Iliac Bay with other players.</p>
       </header>
 
       <!-- /auth/account.js mounts #account-panel (sign in / create account) before the form. -->
@@ -65,11 +64,11 @@
             <div class="char-drawer-body">
               <label for="char-create-name">Character display name</label>
               <div class="char-drawer-row">
-                <input id="char-create-name" type="text" maxlength="24" autocomplete="off" spellcheck="false"
+                <input id="char-create-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" aria-describedby="char-create-name-help"
                        placeholder="Enter a name (e.g. Lyris Stormblade)">
                 <button id="char-create-submit" type="button" class="btn btn-primary btn-small">Start character</button>
               </div>
-              <p class="note fine">1–24 letters, digits, spaces, _ ' -. Reserved across the realm once created.</p>
+              <p id="char-create-name-help" class="note fine"></p>
             </div>
           </div>
 
@@ -101,7 +100,7 @@
           <p id="name-note" class="note" aria-live="polite"></p>
         </div>
 
-        <div class="field">
+        <div class="field" id="data-field">
           <span class="label" id="data-label">Game data</span>
           <div id="data-drop" class="drop" data-state="empty" aria-labelledby="data-label">
             <div class="drop-actions">
@@ -126,15 +125,6 @@
         <button id="enter-btn" type="submit" class="btn btn-primary" disabled>Enter the world</button>
         <p id="form-error" class="note error" role="alert" hidden></p>
       </form>
-
-      <aside id="whats-new" class="whats-new" hidden aria-label="Latest update">
-        <a id="whats-new-link" class="whats-new-link" href="/patch-notes/">
-          <span id="whats-new-badge" class="whats-new-badge" hidden>New</span>
-          <time id="whats-new-date" class="whats-new-date"></time>
-          <span id="whats-new-title" class="whats-new-title"></span>
-          <span class="whats-new-cta" aria-hidden="true">Patch notes &rarr;</span>
-        </a>
-      </aside>
     </div>
   </section>
 
@@ -188,8 +178,6 @@
         </button>
         <button id="hud-help-btn" type="button" class="btn btn-small" aria-controls="hud-help" aria-expanded="false">Controls</button>
         <button id="hud-menu-btn" type="button" class="btn btn-small" aria-controls="game-menu" aria-expanded="false">Menu</button>
-        <button id="hud-switch-btn" type="button" class="btn btn-small" hidden>Switch</button>
-        <button id="hud-leave-btn" type="button" class="btn btn-small">Leave</button>
       </div>
     </header>
 
@@ -199,10 +187,12 @@
       <aside id="hud-roster" hidden aria-label="People in town">
         <h3>People here</h3>
         <ul id="roster-list"></ul>
+        <p id="roster-empty" class="note" hidden>No other travellers nearby.</p>
+        <button id="hud-social-btn" type="button" class="btn btn-small">Open Social</button>
       </aside>
 
       <aside id="hud-help" hidden aria-label="Controls">
-        <h3>Controls</h3>
+        <div class="hud-popover-head"><h3>Controls</h3><button id="hud-help-close" type="button" class="btn btn-small">Close</button></div>
         <dl id="hud-help-list">
           <dt>W A S D</dt><dd>Walk and sidestep</dd>
           <dt>← → / Q E</dt><dd>Turn</dd>
@@ -217,6 +207,7 @@
           <dt>Esc</dt><dd>Close chat or panels</dd>
           <dt>P</dt><dd>Show people here</dd>
         </dl>
+        <button id="hud-full-help" type="button" class="btn btn-small">All controls</button>
       </aside>
     </div>
 
@@ -279,14 +270,16 @@
           <div id="menu-tabs" role="tablist" aria-orientation="horizontal" aria-label="Menu sections"></div>
           <button id="menu-close" type="button" class="btn btn-small">Close</button>
         </header>
-        <div id="menu-subtabs" class="menu-subtabs" role="tablist" aria-label="Section pages" hidden></div>
         <section class="menu-main">
           <header class="menu-head">
+            <button id="menu-back" type="button" class="btn btn-small" hidden>Back</button>
             <h2 id="menu-title">Menu</h2>
+            <div id="menu-subtabs" class="menu-subtabs" role="tablist" aria-label="Section pages"></div>
             <span id="menu-hint" class="menu-hint">Esc closes · ←→ sections · Tab moves</span>
           </header>
           <div id="menu-panel" role="tabpanel" tabindex="-1"></div>
         </section>
+        <ol id="menu-notices" aria-live="polite" aria-label="Menu messages"></ol>
       </div>
     </div>
   </section>

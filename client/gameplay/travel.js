@@ -28,12 +28,12 @@ import {
 
 const TYPE_LABEL = Object.fromEntries(LOCATION_TYPES.map((t) => [t.id, t.label]));
 const FILTERS = [
-  { id: 'all', label: 'All', fullLabel: 'All places', color: '#cfd6df', test: () => true },
-  { id: 'towns', label: 'Towns', fullLabel: 'Towns', color: '#e8edf2', test: (l) => ['city', 'hamlet', 'village'].includes(l.type) },
-  { id: 'temples', label: 'Temples', fullLabel: 'Temples', color: '#78c6c8', test: (l) => ['temple', 'cult'].includes(l.type) },
-  { id: 'taverns', label: 'Taverns', fullLabel: 'Taverns', color: '#b4a2e0', test: (l) => l.type === 'tavern' },
-  { id: 'dungeons', label: 'Dungeons', fullLabel: 'Dungeons', color: '#d96262', test: (l) => ['labyrinth', 'keep', 'ruin', 'graveyard', 'coven'].includes(l.type) },
-  { id: 'homes', label: 'Homes', fullLabel: 'Homes', color: '#82bc88', test: (l) => ['farm', 'wealthy', 'poor'].includes(l.type) },
+  { id: 'all', fullLabel: 'All places', test: () => true },
+  { id: 'towns', fullLabel: 'Towns', test: (l) => ['city', 'hamlet', 'village'].includes(l.type) },
+  { id: 'temples', fullLabel: 'Temples', test: (l) => ['temple', 'cult'].includes(l.type) },
+  { id: 'taverns', fullLabel: 'Taverns', test: (l) => l.type === 'tavern' },
+  { id: 'dungeons', fullLabel: 'Dungeons', test: (l) => ['labyrinth', 'keep', 'ruin', 'graveyard', 'coven'].includes(l.type) },
+  { id: 'homes', fullLabel: 'Homes', test: (l) => ['farm', 'wealthy', 'poor'].includes(l.type) },
 ];
 
 const MARKER_STYLE = Object.freeze({
@@ -105,6 +105,7 @@ export function install(api) {
     loadError: null, // {id, message}
     cache: new Map(), // id -> mesh (most recent previous exterior)
     selected: null, // catalogue entry
+    markedSite: null,
     hovered: null, // hovered catalogue entry on region map
     hoveredRegion: -1, // hovered region index on Iliac Bay overview
     region: null, // selected region index on the map (null = overview)
@@ -429,6 +430,26 @@ export function install(api) {
     S.root.update();
   });
 
+  api.on('panelDetail', ({ id, detail }) => {
+    const site = detail?.site;
+    if (id !== 'map' || !site?.pos || !Number.isFinite(site.pos.px) || !Number.isFinite(site.pos.py)) return;
+    const owner = api.selfId;
+    world().then((w) => {
+      if (api.panel !== 'map' || owner !== api.selfId) return;
+      const origin = wildernessOrigin(wildernessId(site.pos.px, site.pos.py), w.politic);
+      const regionIndex = origin?.region ? origin.regionIndex : REGION_NAMES.indexOf(site.region);
+      if (regionIndex < 0) {
+        S.status = 'This site is outside the regional map.';
+        refresh();
+        return;
+      }
+      S.selected = null;
+      S.markedSite = { x: site.pos.px, y: site.pos.py, regionIndex, name: site.name };
+      S.root?.showSite(S.markedSite);
+    }).catch(() => {});
+  });
+  api.on('characterChange', () => { S.markedSite = null; });
+
   function refresh() {
     if (!S.root || !S.root.isConnected) return;
     S.root.update();
@@ -452,11 +473,9 @@ export function install(api) {
     const tooltip = el('div', { class: 'travel-tooltip', hidden: true, 'aria-hidden': 'true' });
     const frame = el('div', { class: 'travel-frame' }, canvas, tooltip);
     const hoverBar = el('div', { class: 'travel-hoverbar' });
-    const hoverText = el('span', { class: 'travel-hover' }, 'Scroll to zoom · Drag to pan · Click a place to plot a journey');
+    const hoverText = el('span', { class: 'travel-hover' });
     const hoverCoords = el('span', { class: 'travel-hover-coords' });
     hoverBar.append(hoverText, hoverCoords);
-
-    const filterBar = el('div', { class: 'travel-filters', role: 'group', 'aria-label': 'Filter places on map' });
 
     const search = el('input', {
       class: 'travel-search', type: 'search', placeholder: 'Search towns, dungeons, temples…',
@@ -476,8 +495,7 @@ export function install(api) {
         el('div', { class: 'travel-mapcol' },
           el('div', { class: 'travel-bar' }, crumbs, tools),
           frame,
-          hoverBar,
-          filterBar),
+          hoverBar),
         el('div', { class: 'travel-side' },
           el('div', { class: 'travel-find' }, search, filter),
           results,
@@ -491,6 +509,10 @@ export function install(api) {
     const maskTintCache = new Map(); // `${regionIndex}:${kind}` -> HTMLCanvasElement
     const routeCache = new Map(); // `${fromKey}->${toKey}` -> route points
     let picker = null, renderedSource = null, drawToken = 0;
+    let hitMarkers = [];
+    const touch = Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
+    const mapHint = touch ? 'Tap a marker · Drag to pan · Use + or − to zoom' : 'Scroll to zoom · Drag to pan · Select a marker';
+    hoverText.textContent = mapHint;
     let activeImg = null; // { name, canvas, width, height, kind: 'overview'|'region', ox, oy, scale }
     let miniRect = null; // { x, y, w, h } in CSS pixels when inset minimap is shown
     const ctx2d = canvas.getContext('2d');
@@ -743,6 +765,7 @@ export function install(api) {
     }
 
     function renderCanvas() {
+      hitMarkers = [];
       if (!activeImg) return;
       const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
       const rect = canvas.getBoundingClientRect();
@@ -799,7 +822,7 @@ export function install(api) {
         const visiblePlaces = [];
 
         // Draw route preview FIRST (under markers) if destination is selected or hovered
-        const routeTarget = S.selected ?? S.hovered;
+        const routeTarget = S.selected;
         if (here && routeTarget && routeTarget.id !== currentId()) {
           const pts = getRoutePoints(here, routeTarget);
           if (pts && pts.length > 1) {
@@ -844,14 +867,50 @@ export function install(api) {
           const style = MARKER_STYLE[l.type] ?? MARKER_STYLE.hamlet;
           visiblePlaces.push({ entry: l, cx, cy, style });
         }
-        // Sort low priority first so cities/temples/dungeons render cleanly on top
-        visiblePlaces.sort((a, b) => a.style.priority - b.style.priority);
-        for (const p of visiblePlaces) {
-          const isSel = S.selected?.id === p.entry.id;
-          const isHov = S.hovered?.id === p.entry.id;
-          const r = p.entry.type === 'city' ? baseR * 1.25 : baseR * 0.92;
-          drawMarkerShape(g, p.cx, p.cy, isSel || isHov ? r * 1.3 : r, p.style, dpr, isSel || isHov);
+        // At regional scale, group nearby markers into clickable clusters in canvas space.
+        const cells = new Map();
+        const single = [];
+        const cellSize = (touch ? 44 : 31) * dpr;
+        for (const marker of visiblePlaces) {
+          if (S.cam.zoom >= 3 || marker.entry.id === S.selected?.id || marker.entry.id === here?.id) {
+            single.push(marker);
+            continue;
+          }
+          const key = `${Math.floor(marker.cx / cellSize)}:${Math.floor(marker.cy / cellSize)}`;
+          const cell = cells.get(key) ?? { count: 0, x: 0, y: 0, marker };
+          cell.count++;
+          cell.x += marker.cx;
+          cell.y += marker.cy;
+          cells.set(key, cell);
         }
+        const clusters = [];
+        for (const cell of cells.values()) {
+          if (cell.count === 1) single.push(cell.marker);
+          else clusters.push({ count: cell.count, cx: cell.x / cell.count, cy: cell.y / cell.count });
+        }
+        for (const cluster of clusters) {
+          g.save();
+          g.fillStyle = '#203f3e';
+          g.strokeStyle = '#9bccca';
+          g.lineWidth = 1.2 * dpr;
+          g.beginPath();
+          g.arc(cluster.cx, cluster.cy, 10 * dpr, 0, Math.PI * 2);
+          g.fill();
+          g.stroke();
+          g.fillStyle = '#fff';
+          g.font = `600 ${9 * dpr}px system-ui`;
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(String(cluster.count), cluster.cx, cluster.cy, 16 * dpr);
+          g.restore();
+        }
+        single.sort((a, b) => a.style.priority - b.style.priority);
+        for (const marker of single) {
+          const highlighted = [S.selected?.id, S.hovered?.id].includes(marker.entry.id);
+          const r = marker.entry.type === 'city' ? baseR * 1.25 : baseR * 0.92;
+          drawMarkerShape(g, marker.cx, marker.cy, highlighted ? r * 1.3 : r, marker.style, dpr, highlighted);
+        }
+        hitMarkers = [...single, ...clusters].map((marker) => ({ ...marker, x: marker.cx / cw, y: marker.cy / ch }));
 
         // Pulsing beacon for player's current position
         if (here && here.regionIndex === S.region) {
@@ -908,6 +967,14 @@ export function install(api) {
 
         // Smart non-overlapping landmark labels
         const placedBoxes = [];
+        const site = S.markedSite;
+        if (site?.regionIndex === S.region) {
+          const [x, y] = imgToCanvasCoord((site.x - ox) * scale + scale / 2, (site.y - oy) * scale + scale / 2, cw, ch);
+          if (x >= 0 && x <= cw && y >= 0 && y <= ch) {
+            drawMarkerShape(g, x, y, 6 * dpr, { color: '#ffe6ab', ring: '#513b15', shape: 'diamond' }, dpr, true);
+            placedBoxes.push(drawLabelPill(g, clean(site.name), x, y - 5 * dpr, dpr, { accent: true, maxW: cw * 0.65 }));
+          }
+        }
         const overlaps = (box) => placedBoxes.some((b) => !(box.x2 + 4 * dpr < b.x1 || box.x1 - 4 * dpr > b.x2 || box.y2 + 3 * dpr < b.y1 || box.y1 - 3 * dpr > b.y2));
 
         // 1) Always label selected destination first
@@ -926,12 +993,12 @@ export function install(api) {
           }
         }
         // 3) Zoomed-in major settlement labels
-        if (S.cam.zoom >= 1.35) {
+        if (!S.selected && S.cam.zoom >= 2) {
           const minPri = S.cam.zoom >= 3.2 ? 4 : S.cam.zoom >= 2.0 ? 6 : 9;
           const maxLabels = S.cam.zoom >= 3.2 ? 18 : 10;
           let count = 0;
-          for (let i = visiblePlaces.length - 1; i >= 0 && count < maxLabels; i--) {
-            const p = visiblePlaces[i];
+          for (let i = single.length - 1; i >= 0 && count < maxLabels; i--) {
+            const p = single[i];
             if (p.style.priority < minPri) break;
             if (p.entry.id === S.selected?.id || p.entry.id === here?.id) continue;
             if (p.cx < 32 * dpr || p.cx > cw - 32 * dpr || p.cy < 28 * dpr || p.cy > ch - 16 * dpr) continue;
@@ -1096,20 +1163,16 @@ export function install(api) {
       return v >= 128 && reg < REGION_NAMES.length ? reg : -1;
     };
 
-    function nearestAt(imgX, imgY) {
-      const w = S.worldValue;
-      if (!w || S.region == null || !activeImg) return null;
-      const ox = activeImg.ox, oy = activeImg.oy, scale = activeImg.scale;
-      const f = FILTERS.find((q) => q.id === S.filter) ?? FILTERS[0];
-      // Hit radius shrinks in image pixels as zoom grows, staying comfortable (~10 CSS px)
-      const hitImgR = Math.max(2.2, 6.5 / S.cam.zoom) * scale;
-      let best = null, bestD = hitImgR * hitImgR;
-      for (const l of w.catalog.inRegion(REGION_NAMES[S.region])) {
-        if (!visible(l) || !f.test(l)) continue;
-        const dx = (l.x - ox) * scale + scale / 2 - imgX;
-        const dy = (l.y - oy) * scale + scale / 2 - imgY;
-        const d = dx * dx + dy * dy;
-        if (d < bestD) { bestD = d; best = l; }
+    function nearestAt(pt) {
+      let best = null;
+      let bestDistance = Infinity;
+      for (const marker of hitMarkers) {
+        const distance = Math.hypot((marker.x - pt.nx) * pt.rect.width, (marker.y - pt.ny) * pt.rect.height);
+        const reach = touch ? 20 : marker.count ? 12 : 10;
+        if (distance < reach && distance < bestDistance) {
+          best = marker;
+          bestDistance = distance;
+        }
       }
       return best;
     }
@@ -1225,12 +1288,13 @@ export function install(api) {
         const mapX = Math.round(activeImg.ox + pt.imgX / activeImg.scale);
         const mapY = Math.round(activeImg.oy + pt.imgY / activeImg.scale);
         hoverCoords.textContent = `${mapX}, ${mapY}`;
-        const l = nearestAt(pt.imgX, pt.imgY);
+        const marker = nearestAt(pt);
+        const l = marker?.entry ?? null;
         if (l !== S.hovered) {
           S.hovered = l;
           renderCanvas();
         }
-        canvas.style.cursor = l ? 'pointer' : (S.cam.zoom > 1 ? 'grab' : 'crosshair');
+        canvas.style.cursor = marker ? 'pointer' : (S.cam.zoom > 1 ? 'grab' : 'crosshair');
         if (l) {
           const st = MARKER_STYLE[l.type] ?? MARKER_STYLE.hamlet;
           const isHere = l.id === currentId();
@@ -1245,9 +1309,7 @@ export function install(api) {
             eta ? el('span', { class: 'travel-tip-eta' }, eta) : null,
           ].filter(Boolean));
         } else {
-          hoverText.textContent = S.cam.zoom > 1.05
-            ? 'Drag to pan · Scroll to zoom · Click a settlement to plot route'
-            : 'Scroll to zoom in · Hover markers for details · Click to plot route';
+          hoverText.textContent = marker?.count ? `${marker.count} places · select to zoom in` : mapHint;
           tooltip.hidden = true;
         }
       }
@@ -1266,12 +1328,23 @@ export function install(api) {
         const r = regionAt(pt.imgX, pt.imgY);
         if (r >= 0) { openRegion(r); drawFilters(); drawResults(); }
       } else {
-        const l = nearestAt(pt.imgX, pt.imgY);
-        if (l) select(l, { recentre: false });
+        const marker = nearestAt(pt);
+        if (marker?.entry) select(marker.entry, { recentre: false });
+        else if (marker) {
+          const zoom = S.cam.zoom;
+          S.cam.cx = S.cam.cx + (marker.x - 0.5) / zoom;
+          S.cam.cy = S.cam.cy + (marker.y - 0.5) / zoom;
+          S.cam.zoom = Math.min(zoom * 1.75, maxZoom());
+          clampCam();
+          renderCanvas();
+        }
       }
     };
     canvas.addEventListener('pointerup', endDrag);
-    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('pointercancel', () => {
+      drag = null;
+      canvas.classList.remove('is-dragging');
+    });
     canvas.addEventListener('pointerleave', () => {
       if (S.hovered || S.hoveredRegion >= 0) {
         S.hovered = null;
@@ -1340,6 +1413,7 @@ export function install(api) {
     }
 
     function select(entry, { recentre = true } = {}) {
+      S.markedSite = null;
       S.selected = entry;
       if (recentre || S.region !== entry.regionIndex) openRegion(entry.regionIndex, entry);
       else renderCanvas();
@@ -1353,24 +1427,11 @@ export function install(api) {
     function drawFilters() {
       const w = S.worldValue;
       const pool = w && S.region != null ? w.catalog.inRegion(REGION_NAMES[S.region]).filter(visible) : null;
-      filterBar.replaceChildren(...FILTERS.map((f) => {
+      for (const [i, f] of FILTERS.entries()) {
         const count = pool ? pool.filter(f.test).length : null;
-        return el('button', {
-          type: 'button',
-          class: 'travel-fchip',
-          'aria-pressed': String(S.filter === f.id),
-          onclick: () => {
-            S.filter = f.id;
-            filter.value = f.id;
-            drawFilters();
-            drawResults();
-            renderCanvas();
-          },
-        },
-        el('span', { class: 'travel-fchip-dot', style: `background:${f.color}` }),
-        el('span', { class: 'travel-fchip-name' }, f.label),
-        count != null ? el('span', { class: 'travel-fchip-n' }, String(count)) : null);
-      }));
+        filter.options[i].textContent = count == null ? f.fullLabel : `${f.fullLabel} (${count})`;
+      }
+      filter.value = S.filter;
     }
 
     // ----------------------------------------------------- results
@@ -1490,13 +1551,18 @@ export function install(api) {
         type: 'button', class: 'btn btn-primary travel-go', disabled: busy || short || !outside,
         onclick: () => travel(l, q),
       }, S.pending ? 'Travelling…' : `Begin Journey to ${clean(l.name)}`);
+      if (!outside) detail.append(el('p', { class: 'travel-warn' }, 'Step outside before you set off.'));
+      else if (short) detail.append(el('p', { class: 'travel-warn' }, `You need ${q.cost.total - gold} more gold.`));
       detail.append(go);
-      if (short) detail.append(el('p', { class: 'travel-warn' }, `You need ${q.cost.total - gold} more gold.`));
-      else if (!outside) detail.append(el('p', { class: 'travel-warn' }, 'Step outside before you set off.'));
     }
 
     // ----------------------------------------------------- update
 
+    root.showSite = (site) => {
+      S.autoRegion = true;
+      openRegion(site.regionIndex, site);
+      root.update();
+    };
     root.update = () => {
       const w = S.worldValue;
       const t = travelState();
@@ -1525,7 +1591,7 @@ export function install(api) {
         notice.append(el('span', { class: 'travel-warn' }, `Could not draw ${clean(placeLabel(S.loadError.id))}: ${S.loadError.message} `),
           el('button', { type: 'button', class: 'btn btn-small travel-retry', onclick: () => { const id = S.loadError.id; S.loadError = null; loadScene(id); } }, 'Try again'));
       }
-      status.textContent = S.status;
+      status.textContent = S.markedSite ? `Marked site · ${S.markedSite.name}` : S.status;
       if (w) {
         applyInitialPlace(w);
         if (S.selected) S.selected = w.catalog.get(S.selected.id);

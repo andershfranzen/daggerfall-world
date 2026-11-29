@@ -162,7 +162,9 @@ export function install(api) {
     if (!ev) return;
     if (ev.kind === 'social') {
       if (ev.social) {
+        const wasTrading = ui.social?.trade?.id;
         ui.social = ev.social;
+        if (ui.social.trade?.id && ui.social.trade.id !== wasTrading && api.panel === 'party') ui.tab = 'trade';
         ui.friendsNextCursor = ev.social.contacts?.nextCursor ?? null;
         ui.mailNextCursor.inbox = ev.social.mail?.inboxNextCursor ?? null;
         ui.mailNextCursor.sent = ev.social.mail?.sentNextCursor ?? null;
@@ -260,7 +262,7 @@ export function install(api) {
   api.on('panelDetail', (d) => {
     if (d?.id === 'party' && d.detail) {
       if (d.detail.targetId != null) ui.selectedId = Number(d.detail.targetId);
-      if (d.detail.tab && ['fellowship', 'friends', 'letters'].includes(d.detail.tab)) {
+      if (d.detail.tab && ['fellowship', 'trade', 'friends', 'letters'].includes(d.detail.tab)) {
         ui.tab = d.detail.tab;
       }
       rerender();
@@ -422,8 +424,9 @@ export function install(api) {
     const hasProposal = Boolean(s.party?.travelProposal);
 
     const tabs = el('nav', { class: 'soc-tabs', role: 'tablist', 'aria-label': 'Social sections' },
-      tabButton('fellowship', 'Fellowship & Travel', hasProposal ? 'Ready Check' : null, hasProposal),
-      tabButton('friends', 'Friends & Blocks', pendingReq > 0 ? String(pendingReq) : null, pendingReq > 0),
+      tabButton('fellowship', 'People & Party', hasProposal ? 'Ready check' : null, hasProposal),
+      tabButton('trade', 'Trade', s.trade ? 'Open' : null, !!s.trade),
+      tabButton('friends', 'Friends & privacy', pendingReq > 0 ? String(pendingReq) : null, pendingReq > 0),
       tabButton('letters', 'Letters', unreadMail > 0 ? String(unreadMail) : null, unreadMail > 0),
     );
 
@@ -434,6 +437,9 @@ export function install(api) {
       body = friendsTabView(s);
     } else if (ui.tab === 'letters') {
       body = lettersTabView(s);
+    } else if (ui.tab === 'trade') {
+      body = el('div', { class: 'soc-tab-panel' },
+        tradeView(s) || el('div', { class: 'soc-grid' }, peopleView(s), satchelView(s)));
     } else {
       body = fellowshipTabView(s);
     }
@@ -471,12 +477,13 @@ export function install(api) {
   // ---------------------------------------------------------------- Fellowship & Travel tab
   function fellowshipTabView(s) {
     const invites = invitesView(s);
-    const trade = tradeView(s);
     const readyBanner = readyCheckBannerView(s);
     const leftCol = el('div', { class: 'soc-col soc-col-left' },
       partyView(s),
       s.party ? partyCoordinationView(s) : null,
-      !s.trade ? satchelView(s) : null,
+      api.getPanel?.('delves') ? el('div', { class: 'soc-foot-actions' },
+        el('button', { type: 'button', class: 'btn btn-small', onclick: () => api.openPanel('delves') }, 'Delves'),
+        el('button', { type: 'button', class: 'btn btn-small', onclick: () => api.openPanel('partyQuests') }, 'Party quests')) : null,
     );
     const rightCol = el('div', { class: 'soc-col soc-col-right' },
       peopleView(s),
@@ -485,7 +492,6 @@ export function install(api) {
     return el('div', { class: 'soc-tab-panel', 'data-panel': 'fellowship' },
       invites,
       readyBanner,
-      trade,
       el('div', { class: 'soc-grid' }, leftCol, rightCol));
   }
 
@@ -580,15 +586,10 @@ export function install(api) {
             el('span', { class: 'soc-meta', text: s.region || 'Iliac Bay' })),
           el('span', { class: 'soc-badge', text: 'Solo' })),
       ];
-      for (let i = 1; i < Math.min(maxSlots, 4); i++) {
-        slots.push(el('li', { class: 'soc-slot soc-slot-open' },
-          el('span', { class: 'soc-lamp', 'aria-hidden': 'true' }),
-          el('span', { class: 'soc-slot-empty', text: 'Open companion slot' })));
-      }
-      return section('Fellowship', 'party', `1 / ${maxSlots}`,
+      return section('Party', 'party', `1 / ${maxSlots}`,
         el('ul', { class: 'soc-slots' }, slots),
         pending,
-        el('p', { class: 'soc-note', text: 'Invite travellers from the roll to share dungeon delves, coordinate map pings, and travel together.' }));
+        el('p', { class: 'soc-note', text: 'Invite someone from People to explore and travel together.' }));
     }
 
     const self = selfPlayerId();
@@ -634,7 +635,7 @@ export function install(api) {
           onclick: () => act('party.locationShare', { mode }),
         }, label))));
 
-    return section('Fellowship', 'party', `${p.members.length} / ${p.max}`,
+    return section('Party', 'party', `${p.members.length} / ${p.max}`,
       shareBar,
       el('ul', { class: 'soc-slots' }, rows),
       pending,
@@ -798,10 +799,10 @@ export function install(api) {
       }, label)));
 
     if (!all.length) {
-      return section('Travellers Abroad', 'people', '0 online',
+      return section('People', 'people', '0 online',
         el('div', { class: 'soc-quiet' },
-          el('p', { class: 'soc-quiet-title', text: 'The roads of the Iliac Bay are quiet.' }),
-          el('p', { class: 'soc-note', text: `No other adventurers are currently online. When travellers enter ${s.region || 'the realm'}, you can hail them, form a fellowship, add friends, or barter goods here.` })));
+          el('p', { class: 'soc-quiet-title', text: 'No other travellers online' }),
+          el('p', { class: 'soc-note', text: 'Add a friend to find them when they come online.' })));
     }
 
     const q = ui.search.trim().toLowerCase();
@@ -821,7 +822,7 @@ export function install(api) {
       })
       : null;
 
-    return section('Travellers Abroad', 'people', `${all.length} online`,
+    return section('People', 'people', `${all.length} online`,
       el('div', { class: 'soc-people-tools' }, scopes, searchBox),
       filtered.length
         ? el('ul', { class: 'soc-list soc-people-list', role: 'list' }, filtered.map((o) => {
@@ -854,7 +855,8 @@ export function install(api) {
                 }, 'Friend')
                 : null,
               el('button', { type: 'button', class: 'btn btn-small', disabled: inviteBlock ? true : null, title: inviteBlock, 'data-focus-key': `invite-${o.id}`, 'aria-label': `Invite ${o.name} to your party${inviteBlock ? ` (${inviteBlock})` : ''}`, onclick: () => act('party.invite', { targetId: o.id }) }, o.partyMember ? 'Allied' : outgoing ? 'Sent' : 'Invite'),
-              el('button', { type: 'button', class: `btn btn-small${!tradeBlock ? ' btn-primary' : ''}`, disabled: tradeBlock ? true : null, title: tradeBlock, 'data-focus-key': `trade-${o.id}`, 'aria-label': `Trade with ${o.name}${tradeBlock ? ` (${tradeBlock})` : ''}`, onclick: () => act('trade.request', { targetId: o.id }) }, 'Trade'),
+              el('button', { type: 'button', class: `btn btn-small${!tradeBlock ? ' btn-primary' : ''}`, disabled: tradeBlock ? true : null, title: tradeBlock, 'data-focus-key': `trade-${o.id}`, 'aria-label': `Trade with ${o.name}${tradeBlock ? ` (${tradeBlock})` : ''}`, onclick: () => { ui.tab = 'trade'; act('trade.request', { targetId: o.id }); rerender(); } }, 'Trade'),
+              api.inspectPeer ? el('button', { type: 'button', class: 'btn btn-small', onclick: () => api.inspectPeer(o.id) }, 'Inspect') : null,
               !o.blockedByMe
                 ? el('button', { type: 'button', class: 'btn btn-small btn-danger', title: `Block ${o.name}`, onclick: () => act('social.block', { targetId: o.id }) }, 'Block')
                 : null,

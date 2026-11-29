@@ -74,7 +74,7 @@ export function install(api) {
     feed: [], promptText: new Map(), pending: [], unread: 0,
     report: null, busy: false, showReport: false, open: new Set(),
     owner: null, greetedPrompt: false,
-    selectedUid: null, trackedUid: null,
+    selectedUid: null, trackedUid: null, filter: 'active',
     collapsed: readCollapsed(),
     overlay: null, lastOverlayRender: 0,
     doors: [], doorsLocation: null,
@@ -198,6 +198,7 @@ export function install(api) {
     ui.busy = false;
     ui.greetedPrompt = false;
     ui.selectedUid = null;
+    ui.filter = 'active';
     ui.trackedUid = null;
     ui.lastWaypoint = null;
     ui.lastWaypointKey = null;
@@ -207,7 +208,7 @@ export function install(api) {
     syncWaypoint(null);
   };
   const show = (selectUid = null) => {
-    if (selectUid) ui.selectedUid = selectUid;
+    if (selectUid) { ui.selectedUid = selectUid; ui.filter = 'active'; }
     if (api.panel !== 'journal') api.openPanel('journal');
     else rerender();
   };
@@ -238,7 +239,7 @@ export function install(api) {
     syncBadge();
     renderOverlay();
   };
-  const act = (verb, args, { refocus = false } = {}) => {
+  const act = (verb, args, { refocus = false, onSuccess } = {}) => {
     ui.busy = true;
     rerender();
     const r = api.act(verb, args);
@@ -251,7 +252,10 @@ export function install(api) {
         else container.querySelector?.('.qj-root')?.focus?.();
       }
     };
-    if (r && typeof r.then === 'function') r.then(done, done);
+    if (r && typeof r.then === 'function') r.then((result) => {
+      done();
+      if (result?.ok) onSuccess?.();
+    }, done);
     else done();
   };
 
@@ -311,6 +315,10 @@ export function install(api) {
     }
     const visibleActive = js.quests.active.filter((inst) => !isHiddenBackgroundQuest(inst));
     const tracked = selectTrackedQuest(visibleActive, ui.trackedUid, nowPersonal());
+    if (tracked?.prompt && /tutorial/i.test(tracked.title) && globalThis.document?.querySelector?.('#hud-tutorial:not([hidden])')) {
+      box.hidden = true;
+      return;
+    }
     const stale = !!js.stale;
 
     if (!tracked) {
@@ -534,12 +542,17 @@ export function install(api) {
   }
 
   function promptBox(inst, text, stale) {
+    const opening = /tutorial/i.test(inst.title) && /privateer/i.test(currentLocation());
+    const answer = (yes) => act('quest.answer', { uid: inst.uid, yes }, {
+      refocus: true,
+      onSuccess: opening && yes ? () => { api.closePanel(); api.quickslots?.openTutorial(); } : undefined,
+    });
     return el('section', { class: 'qj-card qj-prompt', role: 'group', 'aria-label': 'Question' },
       el('p', { class: 'qj-kicker', text: inst.title }),
       el('p', { class: 'qj-text', text: reflow(text) || 'Will you?' }),
       el('div', { class: 'qj-buttons' },
-        el('button', { type: 'button', class: 'btn btn-primary', 'data-focus-key': `qj-yes-${inst.uid}`, disabled: ui.busy || stale, onclick: () => act('quest.answer', { uid: inst.uid, yes: true }, { refocus: true }) }, 'Yes'),
-        el('button', { type: 'button', class: 'btn', 'data-focus-key': `qj-no-${inst.uid}`, disabled: ui.busy || stale, onclick: () => act('quest.answer', { uid: inst.uid, yes: false }, { refocus: true }) }, 'No')));
+        el('button', { type: 'button', class: 'btn btn-primary', 'data-focus-key': `qj-yes-${inst.uid}`, disabled: ui.busy || stale, onclick: () => answer(true) }, opening ? 'Start tutorial' : 'Yes'),
+        el('button', { type: 'button', class: 'btn', 'data-focus-key': `qj-no-${inst.uid}`, disabled: ui.busy || stale, onclick: () => answer(false) }, opening ? 'Skip tutorial' : 'No')));
   }
 
   function questRow(inst, { selected, tracked }) {
@@ -709,6 +722,29 @@ export function install(api) {
       return;
     }
     const q = js.quests;
+    if (q.done.length || ui.filter !== 'active') {
+      const completed = q.done.filter((quest) => quest.result === 'success').length;
+      kids.push(el('nav', { class: 'qj-buttons', 'aria-label': 'Quest history filter' },
+        [['active', 'Current'], ['completed', `Completed (${completed})`], ['failed', `Failed or ended (${q.done.length - completed})`]]
+          .map(([id, label]) => el('button', {
+            type: 'button', class: 'btn btn-small', 'aria-pressed': String(ui.filter === id), 'data-focus-key': `quest-filter-${id}`,
+            onclick: () => { ui.filter = id; rerender(); },
+          }, label))));
+    }
+    if (ui.filter !== 'active') {
+      const finished = q.done.filter((quest) => (quest.result === 'success') === (ui.filter === 'completed'));
+      kids.push(finished.length
+        ? el('ul', { class: 'qj-list qj-done' }, finished.map((d) => el('li', { class: 'qj-quest', 'data-quest': d.uid },
+          el('div', { class: 'qj-quest-head' },
+            el('strong', { class: 'qj-quest-title', text: d.title }),
+            el('span', { class: `qj-chip qj-chip-${d.result}`, text: RESULT[d.result] ?? d.result })),
+          d.giver || Number.isFinite(d.endedAt) ? el('p', { class: 'qj-meta', text: [typeof d.giver === 'string' ? `From ${d.giver}` : null, Number.isFinite(d.endedAt) ? `${RESULT[d.result] ?? 'Ended'} ${dateText(d.endedAt)}` : null].filter(Boolean).join(' · ') }) : null,
+          d.log?.length ? el('p', { class: 'qj-text qj-dim', text: reflow(typeof d.log.at(-1) === 'string' ? d.log.at(-1) : d.log.at(-1)?.text ?? '') }) : null)))
+        : el('p', { class: 'qj-meta', text: 'No quests in this view yet.' }));
+      root.replaceChildren(el('div', { class: 'qj-root', tabindex: '-1' }, kids));
+      syncBadge();
+      return;
+    }
     const stale = !!js.stale;
     const visibleActive = q.active.filter((inst) => !isHiddenBackgroundQuest(inst));
     const tracked = selectTrackedQuest(visibleActive, ui.trackedUid, nowPersonal());
@@ -716,11 +752,8 @@ export function install(api) {
     if (selected) ui.selectedUid = selected.uid;
 
     if (q.offer) kids.push(offerBox(q.offer, stale));
-    for (const inst of visibleActive) {
-      if (inst.prompt) {
-        kids.push(promptBox(inst, inst.prompt.text ?? ui.promptText.get(inst.uid), stale));
-      }
-    }
+    const prompt = selected?.prompt ? selected : visibleActive.find((inst) => inst.prompt);
+    if (prompt) kids.push(promptBox(prompt, prompt.prompt.text ?? ui.promptText.get(prompt.uid), stale));
     // Only show ephemeral feed messages that are not already persisted inside an active quest card.
     const persistedTexts = new Set();
     for (const inst of visibleActive) {
@@ -744,35 +777,24 @@ export function install(api) {
         }, `Take ${e.name}`)))));
     }
 
-    const doneSection = q.done.length ? [
-      el('h4', { class: 'qj-h4', text: `Finished (${q.done.length})` }),
-      el('ul', { class: 'qj-list qj-done' }, q.done.slice(0, 12).map((d) => el('li', { class: 'qj-quest', 'data-quest': d.uid },
-        el('div', { class: 'qj-quest-head' },
-          el('strong', { class: 'qj-quest-title', text: d.title }),
-          el('span', { class: `qj-chip qj-chip-${d.result}`, text: RESULT[d.result] ?? d.result })),
-        d.giver || Number.isFinite(d.endedAt) ? el('p', { class: 'qj-meta', text: [typeof d.giver === 'string' ? `From ${d.giver}` : null, Number.isFinite(d.endedAt) ? `${RESULT[d.result] ?? 'Ended'} ${dateText(d.endedAt)}` : null].filter(Boolean).join(' · ') }) : null,
-        d.log?.length ? el('p', { class: 'qj-text qj-dim', text: reflow(typeof d.log.at(-1) === 'string' ? d.log.at(-1) : d.log.at(-1)?.text ?? '') }) : null))),
-    ] : [];
-
     if (visibleActive.length) {
       const sidebar = el('div', { class: 'qj-sidebar' },
         el('h4', { class: 'qj-h4', text: `Current work (${visibleActive.length})` }),
         el('ul', { class: 'qj-list qj-nav-list' }, visibleActive.map((inst) => questRow(inst, {
           selected: selected?.uid === inst.uid,
           tracked: tracked?.uid === inst.uid,
-        }))),
-        ...doneSection);
+        }))));
       const detail = el('div', { class: 'qj-detail' },
         selected ? questDetail(selected, { tracked: tracked?.uid === selected.uid, stale }) : null);
       kids.push(el('div', { class: 'qj-split' }, sidebar, detail));
     } else {
       kids.push(el('h4', { class: 'qj-h4', text: 'Current work' }));
       kids.push(q.offer ? el('p', { class: 'menu-empty', text: 'None yet — accept the offer above to add it.' }) : emptyBox());
-      kids.push(...doneSection);
     }
 
     if (ui.showReport && ui.report) kids.push(reportBox(ui.report));
-    kids.push(el('p', { class: 'qj-foot' },
+    kids.push(el('details', { class: 'qj-foot' },
+      el('summary', { text: 'Quest support' }),
       el('button', { type: 'button', class: 'btn btn-small', 'data-focus-key': 'qj-catalog', disabled: stale, onclick: () => api.act('quest.catalog', {}) }, 'Quest support report')));
     root.replaceChildren(el('div', { class: 'qj-root', tabindex: '-1' }, kids));
     syncBadge();

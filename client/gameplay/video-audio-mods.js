@@ -582,16 +582,18 @@ export function install(api) {
 
   function renderPanel(container = panelContainer) {
     panelContainer = container;
+    if (api.panel === 'audio') {
+      enhanceOpenPanel('audio', true);
+      return;
+    }
     if (!panelContainer) return;
     const g = ctrl.getGraphics();
     const tabs = [
       ['graphics', 'Graphics, Retro & Lighting'],
-      ['audio', 'Audio Sources & SoundFont'],
       ['mods', 'Asset Overrides & Mods'],
     ];
     panelContainer.replaceChildren(
       el('div', { class: 'vam-panel' },
-        renderTelemetry(g),
         el('nav', { class: 'vam-subnav', role: 'tablist', 'aria-label': 'Video, Audio, and Mods sections' },
           ...tabs.map(([id, label]) => el('button', {
             type: 'button',
@@ -604,9 +606,8 @@ export function install(api) {
         ),
         activeTab === 'graphics'
           ? renderGraphicsTab()
-          : activeTab === 'audio'
-            ? renderAudioSourcesTab()
-            : renderModsAndAssetsTab(),
+          : renderModsAndAssetsTab(),
+        el('details', { class: 'vam-diagnostics' }, el('summary', { text: 'Rendering diagnostics' }), renderTelemetry(g)),
         el('p', { class: 'vam-status', role: 'status', 'aria-live': 'polite', text: statusLine }),
       ),
     );
@@ -616,19 +617,19 @@ export function install(api) {
   api.registerPanel('graphics', 'Video & Mods', (container) => renderPanel(container), { key: 'F9', watch: 'none' });
 
   // Inject clean sub-controls into Settings and Sound panels when opened (without editing shell.js or atmosphere.js).
-  function enhanceOpenPanel(id) {
+  function enhanceOpenPanel(id, refresh = false) {
     const host = document.getElementById('menu-panel');
     if (!host) return;
     if (id === 'settings') {
       const grid = host.querySelector('.settings-grid');
-      if (!grid || grid.querySelector('.vam-quick-card')) return;
+      if (!grid || grid.querySelector('.vam-quick-card') || !grid.querySelector('.settings-interface:not([hidden])')) return;
       const g = ctrl.getGraphics();
       grid.append(el('section', { class: 'settings-card vam-quick-card', 'aria-labelledby': 'settings-h-vam' },
         el('h4', { id: 'settings-h-vam', text: 'Graphics, Retro Video & Mods' }),
         el('p', { class: 'settings-note', text: `Preset: ${g.qualityPreset} · Retro: ${g.retroMode} · Lighting: ${g.lightingPreset} · FOV ${g.fov}°` }),
         el('div', { class: 'menu-actions' },
           el('button', {
-            type: 'button', class: 'btn btn-small btn-primary', text: 'Open Video, Audio & Mods',
+            type: 'button', class: 'btn btn-small btn-primary', text: 'Open Video & Mods',
             onclick: () => api.openPanel('graphics'),
           }),
           el('button', {
@@ -643,22 +644,15 @@ export function install(api) {
       ));
     } else if (id === 'audio') {
       const box = host.querySelector('.atmo-audio');
-      if (!box || box.querySelector('.vam-quick-card')) return;
-      const st = ctrl.audioSources.status();
-      box.append(el('section', { class: 'vam-card vam-quick-card' },
-        el('h4', { text: 'Custom SoundFont & Alternate Music' }),
-        el('p', { class: 'vam-note', text: st.classicActive ? 'Active: Classic ARENA2 FM Synth' : `Active: ${st.soundfont?.name ?? 'Custom Local Audio'}` }),
-        el('div', { class: 'vam-actions' },
-          el('button', {
-            type: 'button', class: 'btn btn-small', text: 'Configure Custom Audio Sources',
-            onclick: () => { activeTab = 'audio'; api.openPanel('graphics'); },
-          }),
-          el('button', {
-            type: 'button', class: 'btn btn-small', text: 'Reset to Classic Synth',
-            onclick: async () => { await ctrl.audioSources.resetToClassic(); api.refreshPanel('audio'); },
-          }),
-        ),
-      ));
+      if (!box) return;
+      const current = box.querySelector('.vam-quick-card');
+      if (current && !refresh) return;
+      const panel = el('details', { class: 'vam-card vam-quick-card', open: current?.open },
+        el('summary', { text: 'Advanced audio' }),
+        renderAudioSourcesTab(),
+        el('p', { class: 'vam-status', role: 'status', 'aria-live': 'polite', text: statusLine }));
+      if (current) current.replaceWith(panel);
+      else box.append(panel);
     }
   }
 
@@ -670,18 +664,21 @@ export function install(api) {
     }
   });
 
+  api.on('audioPanelRender', () => enhanceOpenPanel('audio'));
   api.on('videoAudioModsChange', () => {
-    if (api.panel === 'graphics') renderPanel();
+    if (api.panel === 'graphics' || api.panel === 'audio') renderPanel();
   });
 
   // Expose full programmatic API on `api.videoAudioMods` for features and automated verification.
   api.videoAudioMods = {
     ...ctrl,
     open(tab = 'graphics') {
+      if (tab === 'audio') { api.openPanel('audio'); return; }
       activeTab = tab;
       api.openPanel('graphics');
     },
     setTab(tab) {
+      if (tab === 'audio') { api.openPanel('audio'); return; }
       activeTab = tab;
       if (api.panel === 'graphics') renderPanel();
     },

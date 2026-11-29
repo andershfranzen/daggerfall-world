@@ -4,12 +4,13 @@
 
 import * as R from './rules.js';
 import * as K from './classic.js';
+import { cleanPlayerName, nameProblem } from '../../lib/identity.js';
 
-export const STEPS = Object.freeze(['race', 'gender', 'class', 'biography', 'name', 'face', 'attributes', 'skills', 'reflexes', 'summary']);
+export const STEPS = Object.freeze(['race', 'appearance', 'class', 'biography', 'name', 'attributes', 'skills', 'reflexes', 'summary']);
 export const STEP_TITLES = Object.freeze({
-  race: 'Choose your race', gender: 'Choose your gender', class: 'Choose your class', biography: 'Your biography', name: 'Name your character',
-  face: 'Choose your face', attributes: 'Distribute attribute points', skills: 'Distribute skill points',
-  reflexes: 'Choose your reflexes', summary: 'Review your character',
+  race: 'Choose your race', appearance: 'Choose your appearance', class: 'Choose your class', biography: 'Your biography', name: 'Name your character',
+  attributes: 'Distribute attribute points', skills: 'Distribute skill points',
+  reflexes: 'Combat pace', summary: 'Review your character',
 });
 
 export function blankCustom() {
@@ -28,6 +29,7 @@ const GROUP_SIZE = { primary: 3, major: 3, minor: 6 };
 export class CharacterDraft {
   constructor(defaultName = '') {
     this.step = 'race';
+    this.editingReview = false;
     this.race = null;
     this.gender = null;
     this.classMode = 'list'; // list | questions | custom
@@ -39,6 +41,7 @@ export class CharacterDraft {
     this.bioMode = null; // null | 'answer' | 'random'
     this.bioAnswers = [];
     this.bioKey = null;
+    this.biographyItemNames = {};
     this.name = defaultName;
     this.faceIndex = 0;
     this.reflexes = 'Average';
@@ -46,6 +49,8 @@ export class CharacterDraft {
     this.rollKey = '';
     this.attributes = null;
     this.skills = null;
+    this.allocationUndo = new Map();
+    this.confirmReroll = false;
     this.pending = false; // waiting for the server to roll
     this.localCareers = null; // Map name → career parsed from the player's CLASS*.CFG (display only)
   }
@@ -58,7 +63,7 @@ export class CharacterDraft {
   stepProblem(step = this.step) {
     switch (step) {
       case 'race': return this.race ? null : 'Choose a race.';
-      case 'gender': return this.gender ? null : 'Choose a gender.';
+      case 'appearance': return R.GENDERS.includes(this.gender) ? null : 'Choose an appearance.';
       case 'class':
         if (this.classMode === 'custom') return this.customProblem();
         if (this.classMode === 'questions') {
@@ -73,8 +78,7 @@ export class CharacterDraft {
         if (this.bioAnswers.length < this.biog().questions.length) return 'Answer every biography question.';
         return null;
       }
-      case 'name': return R.cleanCharacterName(this.name) ? null : 'Enter a name using letters, spaces, apostrophes or hyphens (up to 24).';
-      case 'face': return null;
+      case 'name': return nameProblem(this.name);
       case 'attributes':
         if (!this.roll) return 'Waiting for your attribute roll…';
         return this.attributePoolLeft() === 0 ? null : `Distribute all bonus points (${this.attributePoolLeft()} left).`;
@@ -86,7 +90,7 @@ export class CharacterDraft {
         }
         return null;
       }
-      case 'reflexes': return R.REFLEXES.includes(this.reflexes) ? null : 'Choose your reflexes.';
+      case 'reflexes': return R.REFLEXES.includes(this.reflexes) ? null : 'Choose a combat pace.';
       case 'summary': return this.finalProblem();
       default: return null;
     }
@@ -96,6 +100,12 @@ export class CharacterDraft {
 
   next() {
     if (!this.canAdvance()) return false;
+    this.confirmReroll = false;
+    if (this.editingReview) {
+      this.step = this.reviewDestination();
+      if (this.step === 'summary') this.editingReview = false;
+      return true;
+    }
     const i = this.stepIndex;
     if (i < STEPS.length - 1) this.step = STEPS[i + 1];
     return true;
@@ -104,14 +114,27 @@ export class CharacterDraft {
   back() {
     const i = this.stepIndex;
     if (i > 0) this.step = STEPS[i - 1];
+    this.confirmReroll = false;
   }
 
   goTo(step) {
     // Only allow jumping to steps whose predecessors are complete.
     const target = STEPS.indexOf(step);
+    if (target < 0) return false;
     for (let i = 0; i < target; i++) if (this.stepProblem(STEPS[i])) return false;
     this.step = step;
+    this.confirmReroll = false;
     return true;
+  }
+
+  editFromReview(step) {
+    if (this.step !== 'summary' || step === 'summary' || !this.goTo(step)) return false;
+    this.editingReview = true;
+    return true;
+  }
+
+  reviewDestination() {
+    return STEPS.slice(0, -1).find((step) => this.stepProblem(step)) ?? 'summary';
   }
 
   // ------------------------------------------------------------ class
@@ -152,7 +175,10 @@ export class CharacterDraft {
   /** CreateCharClassQuestions: ten distinct questions out of forty. */
   startQuiz(rng = Math.random) {
     this.quiz = this.quizAvailable() ? { indices: K.pickClassQuestions(40, rng), answers: [], classIndex: null, weights: null } : null;
-    if (this.classMode === 'questions') this.className = null;
+    if (this.classMode === 'questions') {
+      this.className = null;
+      this.invalidateRoll();
+    }
   }
 
   /** The current question as parsed from TEXT.RSC, or null when finished/unavailable. */
@@ -264,9 +290,11 @@ export class CharacterDraft {
 
   invalidateRoll() {
     this.roll = null;
-    this.rollKey = '';
     this.attributes = null;
     this.skills = null;
+    this.pending = false;
+    this.allocationUndo.clear();
+    this.confirmReroll = false;
   }
 
   /** Adopt the server's latest roll. Resets working values only when the roll itself changed. */
@@ -280,6 +308,8 @@ export class CharacterDraft {
     this.rollKey = key;
     this.attributes = { ...serverDraft.attributeBase };
     this.skills = { ...serverDraft.skillBase };
+    this.allocationUndo.clear();
+    this.confirmReroll = false;
     this.pending = false;
   }
 
@@ -295,12 +325,14 @@ export class CharacterDraft {
   attributeUp(a) {
     if (!this.roll || this.attributePoolLeft() <= 0 || this.attributes[a] >= R.MAX_STAT) return false;
     this.attributes[a] += 1;
+    this.allocationUndo.delete('attributes');
     return true;
   }
 
   attributeDown(a) {
     if (!this.roll || this.attributes[a] <= this.roll.attributeBase[a]) return false;
     this.attributes[a] -= 1;
+    this.allocationUndo.delete('attributes');
     return true;
   }
 
@@ -319,6 +351,7 @@ export class CharacterDraft {
     const g = career && R.skillGroupOf(career, s);
     if (!g || this.skillPoolLeft(g) <= 0 || this.skills[s] >= R.MAX_SKILL) return false;
     this.skills[s] += 1;
+    this.allocationUndo.delete(g);
     return true;
   }
 
@@ -327,6 +360,7 @@ export class CharacterDraft {
     const g = career && R.skillGroupOf(career, s);
     if (!g || this.skills[s] <= this.roll.skillBase[s]) return false;
     this.skills[s] -= 1;
+    this.allocationUndo.delete(g);
     return true;
   }
 
@@ -334,10 +368,25 @@ export class CharacterDraft {
   autoDistribute(which = 'all') {
     const career = this.career();
     if (!this.roll || !career) return;
-    if (which === 'all' || which === 'attributes') R.spendLowest(this.attributes, R.ATTRIBUTES, this.attributePoolLeft());
-    if (which === 'all' || which === 'skills') {
-      for (const g of ['primary', 'major', 'minor']) R.spendLowest(this.skills, career[GROUP_FIELD[g]], this.skillPoolLeft(g));
+    if (which === 'all' || which === 'attributes') {
+      this.allocate('attributes', this.attributes, R.ATTRIBUTES, this.attributePoolLeft());
     }
+    for (const g of Object.keys(GROUP_FIELD)) {
+      if (which === 'all' || which === 'skills' || which === g) this.allocate(g, this.skills, career[GROUP_FIELD[g]], this.skillPoolLeft(g));
+    }
+  }
+
+  allocate(group, values, keys, pool) {
+    if (pool <= 0) return;
+    this.allocationUndo.set(group, Object.fromEntries(keys.map((key) => [key, values[key]])));
+    R.spendLowest(values, keys, pool);
+  }
+
+  undoAllocation(group) {
+    const values = this.allocationUndo.get(group);
+    if (!values) return;
+    Object.assign(group === 'attributes' ? this.attributes : this.skills, values);
+    this.allocationUndo.delete(group);
   }
 
   // ------------------------------------------------------------ custom class (CreateCharCustomClass)
@@ -440,7 +489,7 @@ export class CharacterDraft {
         ? { biography: { random: true } }
         : {};
     return {
-      name: R.cleanCharacterName(this.name),
+      name: cleanPlayerName(this.name),
       race: this.race,
       gender: this.gender,
       faceIndex: this.faceIndex,

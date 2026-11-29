@@ -600,3 +600,7 @@
   color: var(--text-2, #b4bac4);
   margin: 4px 0;
 }
+
+.prof-craft-total { flex: 1 1 100%; margin: 0; }
+.prof-alert .prof-btn { margin-inline-start: 0.65rem; }
+.prof-check { align-self: center; }

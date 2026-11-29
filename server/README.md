@@ -14,7 +14,7 @@ From a clean checkout:
 ```sh
 npm ci             # or npm install
 ARENA2_DIR=/srv/daggerfall/arena2 npm start
-                   # http://127.0.0.1:8080/ site, /play.html game, /api accounts, /ws multiplayer
+                   # http://127.0.0.1:8080/ site, /play game, /api accounts, /ws multiplayer
 ```
 
 | Command | What it does |
@@ -44,7 +44,7 @@ ARENA2_DIR=/srv/daggerfall/arena2 npm start
 | `MAX_PLAYERS` | `2000` | Concurrent joined players. `0` removes the cap. |
 | `WORLD_HALF_EXTENT` | `512` | Positions are clamped to `[-N, N]` metres on x and z. |
 
-**Localhost game files.** On a loopback address (`localhost`, `127.0.0.1` or `[::1]`), `/play.html` offers the server's installed ARENA2 folder automatically, so a local tester does not have to choose it. It uses `ARENA2_DIR`, or `gamedata/DaggerfallGameFiles/arena2/` in the checkout. This convenience turns itself off behind a proxy, with `PUBLIC_ORIGIN`, `REQUIRE_HTTPS` or `NODE_ENV=production`, on a non-loopback `HOST`, or with `LOCAL_ASSETS=0`. Public players always choose their own folder. The routes live under `/local-assets/` ([local-assets.js](local-assets.js), [client/lib/local-assets.js](../client/lib/local-assets.js)). Every request must arrive on a loopback socket with a loopback `Host`, no forwarding headers and a custom header; file reads also need a per-process token. Only allow-listed top-level Daggerfall file names are readable.
+**Localhost game files.** On a loopback address (`localhost`, `127.0.0.1` or `[::1]`), `/play` offers the server's installed ARENA2 folder automatically, so a local tester does not have to choose it. It uses `ARENA2_DIR`, or `gamedata/DaggerfallGameFiles/arena2/` in the checkout. This convenience turns itself off behind a proxy, with `PUBLIC_ORIGIN`, `REQUIRE_HTTPS` or `NODE_ENV=production`, on a non-loopback `HOST`, or with `LOCAL_ASSETS=0`. Public players always choose their own folder. The routes live under `/local-assets/` ([local-assets.js](local-assets.js), [client/lib/local-assets.js](../client/lib/local-assets.js)). Every request must arrive on a loopback socket with a loopback `Host`, no forwarding headers and a custom header; file reads also need a per-process token. Only allow-listed top-level Daggerfall file names are readable.
 
 Example: `ARENA2_DIR=$HOME/daggerfall/ARENA2 PORT=9000 npm start`. Stop with Ctrl+C or `SIGTERM`. The server saves all characters, closes sockets with code 1001 and closes both databases. In dev mode it also stops Next.js. For a public deployment (TLS proxy, Docker Compose, backups, moderation) see [docs/public-hosting.md](../docs/public-hosting.md).
 
@@ -52,7 +52,7 @@ Everything else (tick rate, timeouts, rate limits) lives in `DEFAULTS` in [game.
 
 ## Routing (one origin)
 
-The standalone server opens the launcher at `/play.html` when visiting `/`. The account API, world map and game socket share that origin. Operators can supply an independent static site using `SITE_DIR`; its index then serves the homepage. Game files in `client/` have priority at their exact paths.
+The standalone server opens the launcher at `/play` when visiting `/`. The account API, world map and game socket share that origin. Operators can supply an independent static site using `SITE_DIR`; its index then serves the homepage. Game files in `client/` have priority at their exact paths.
 
 ## Static delivery (security)
 
@@ -63,7 +63,7 @@ The standalone server opens the launcher at `/play.html` when visiting `/`. The 
 
 ## Account request flow
 
-The browser never sees a session token. [client/auth/account.js](../client/auth/account.js) mounts the sign-in panel on `/play.html` and talks to the same origin only:
+The browser never sees a session token. [client/auth/account.js](../client/auth/account.js) mounts the sign-in panel on `/play` and talks to the same origin only:
 
 1. `GET /api/me` at startup returns `{user: {id, username} | null, muted?}`.
 2. `POST /api/register` with `{username, password}` creates the account, sets the `HttpOnly` session cookie (`__Host-dfw_session`), and returns `{user: {id, username}, recoveryCode}` (the one-time recovery code is shown once and stored only as a SHA-256 hash). `POST /api/login` with `{username, password}` sets the session cookie and returns `{user: {id, username}}`. Errors are `{error, field?}`: `400` invalid input, `401` wrong name or password, `403` banned (with the reason), `409` name taken, `429` rate limited with `Retry-After`.

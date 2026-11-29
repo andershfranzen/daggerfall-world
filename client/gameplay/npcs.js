@@ -612,7 +612,7 @@ export function install(api) {
       ul.append(el('li', { class: `npc-row${r.affordable ? '' : ' npc-poor'}` },
         el('span', { class: 'npc-item' }, itemIcon(api, r), r.name, Number.isInteger(r.shelf) ? el('small', { class: 'npc-shelf', text: ` · shelf ${r.shelf}` }) : null),
         el('span', { class: 'npc-num', text: `×${r.quantity}` }),
-        el('span', { class: 'npc-price', text: `${r.price} g` }),
+        el('span', { class: 'npc-price', text: `${r.price} gold each` }),
         r.quantity > 1 ? qtyInput(key, r.maxQuantity) : el('span'),
         el('button', {
           type: 'button', class: 'btn btn-small', 'data-focus-key': key, disabled: ui.busy || !r.affordable,
@@ -625,7 +625,7 @@ export function install(api) {
     }
     if (!rows.length) ul.append(el('li', { class: 'npc-empty', text: ui.tab === 'buy' ? 'Sold out.' : 'Nothing they want to buy.' }));
     return el('section', { class: 'npc-box', 'aria-label': 'Trade' },
-      el('div', { class: 'npc-shop-head' }, tabs, el('span', { class: 'npc-purse', text: `${Number.isInteger(v.shop.quality) ? `Quality ${v.shop.quality} · ` : ''}Merchant's purse: ${v.shop.purse} g` })),
+      el('div', { class: 'npc-shop-head' }, tabs, el('span', { class: 'npc-purse', text: `${Number.isInteger(v.shop.quality) ? `Quality ${v.shop.quality} · ` : ''}Merchant: ${v.shop.purse} gold · You: ${v.gold ?? 0} gold` })),
       marketNote(v.shop.market?.adjust ?? 1000) || v.shop.market?.holiday ? el('p', { class: 'npc-title', text: [marketNote(v.shop.market?.adjust ?? 1000), v.shop.market?.holiday ? `Today is a holiday (${v.shop.market.holiday.replace(/-/g, ' ')}).` : null].filter(Boolean).join(' ') }) : null,
       ul);
   }

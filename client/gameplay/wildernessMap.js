@@ -483,13 +483,18 @@ export function install(api) {
         el('span', { class: 'wld-name' }, s.name, fresh ? el('span', { class: 'wld-new', title: 'You have not been here yet' }, ' new') : null, s.region && s.region !== v.region ? el('span', { class: 'wld-region' }, ` · ${s.region}`) : null),
         el('span', { class: 'wld-dir', 'aria-hidden': 'true', title: dir }, s.bearing?.arrow ? `${s.bearing.arrow} ${s.bearing.short}` : ''),
         el('span', { class: 'wld-dist' }, dist),
-        el('button', {
+        el('div', { class: 'wld-actions' },
+          s.pos && api.getPanel?.('map') ? el('button', {
+            type: 'button', class: 'wld-btn', 'aria-label': `Show ${s.name} on map`,
+            onclick: () => api.openPanel('map', { site: s }),
+          }, 'Show on map') : null,
+          el('button', {
           type: 'button', class: 'wld-btn', 'data-focus-key': `wld-visit-${s.id}`,
           disabled: !!S.pending || !s.available,
           'aria-label': `Visit ${s.name}, ${s.kindLabel.toLowerCase()}${where ? `, ${where}` : ''}${fresh ? ', not visited yet' : ''}`,
           title: s.available ? undefined : s.note ?? 'Not available',
           onclick: () => visit(s),
-        }, busy ? 'Going…' : 'Visit'),
+        }, busy ? 'Going…' : 'Visit now')),
       ));
     }
     box.append(list);

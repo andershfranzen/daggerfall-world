@@ -61,7 +61,7 @@ export function install(api) {
 
   api.registerPanel('spellchoice', 'Spell effect', (root) => {
     if (!spellChoice) {
-      root.replaceChildren();
+      root.replaceChildren(el('p', { class: 'menu-compact', text: 'No spell is awaiting a choice.' }));
       return;
     }
     const { spellId, items, hasAnchor, choice, token, options } = spellChoice;
@@ -70,7 +70,7 @@ export function install(api) {
         type: 'button', class: 'mg-btn', text, onclick: () => api.act('magic.choose', { token, ...args }),
       });
       const conjuring = choice === 'createItem';
-      root.replaceChildren(el('div', { class: 'mg-root mg-choice' },
+      root.replaceChildren(el('div', { class: 'mg-root mg-choice menu-compact' },
         el('h3', { text: conjuring ? 'Choose equipment to conjure' : 'Choose a spell to dispel' }),
         options.length ? el('div', { class: 'mg-choice-grid' }, options.map(({ index, name }) => pick(name, { index })))
           : el('p', { text: 'You have no spells that can be dispelled.' }),
@@ -86,9 +86,12 @@ export function install(api) {
     const button = (text, args, disabled = false) => el('button', {
       type: 'button', class: 'mg-btn', text, disabled, onclick: () => choose(args),
     });
-    root.replaceChildren(el('div', { class: 'mg-root' }, el('div', { class: 'mg-actions' }, items
-      ? items.map(({ id, name }) => button(name, { itemId: id }))
-      : [button('Set anchor here', { recall: 'anchor' }), button('Return to anchor', { recall: 'return' }, !hasAnchor)])));
+    root.replaceChildren(el('div', { class: 'mg-root mg-choice menu-compact' },
+      el('h3', { text: items ? 'Choose an item to identify' : 'Recall' }),
+      !items && !hasAnchor ? el('p', { class: 'mg-note', text: 'Set an anchor here to return to this place later.' }) : null,
+      el('div', { class: 'mg-actions' }, items
+        ? items.map(({ id, name }) => button(name, { itemId: id }))
+        : [button('Set anchor here', { recall: 'anchor' }), button('Return to anchor', { recall: 'return' }, !hasAnchor)])));
   }, { watch: 'none', listed: false });
 
   function castFrames(element) {
@@ -454,9 +457,13 @@ export function install(api) {
     ];
     const actions = [];
     if (sp.known) {
-      actions.push(el('button', { type: 'button', class: 'mg-btn mg-btn-primary', disabled: !sp.castable, 'data-focus-key': 'cast', onclick: () => { api.closePanel(); castSelected(sp.id); }, text: 'Cast' }));
-      actions.push(el('button', { type: 'button', class: 'mg-btn', disabled: sp.selected || !sp.castable, onclick: () => api.act('magic.select', { spellId: String(sp.id) }), text: sp.selected ? 'Readied' : 'Ready (V casts)' }));
-      if (!sp.innate) actions.push(el('button', { type: 'button', class: 'mg-btn mg-btn-quiet', onclick: () => { if (confirm(`Remove ${sp.name} from your spellbook?`)) api.act('magic.forget', { spellId: String(sp.id) }); }, text: 'Remove' }));
+      actions.push(el('button', { type: 'button', class: 'mg-btn mg-btn-primary', disabled: !sp.castable, 'data-focus-key': 'cast', onclick: () => { api.closePanel(); castSelected(sp.id); }, text: 'Cast now' }));
+      actions.push(el('button', { type: 'button', class: 'mg-btn', disabled: sp.selected || !sp.castable, onclick: () => api.act('magic.select', { spellId: String(sp.id) }), text: sp.selected ? 'Readied' : 'Ready for next cast' }));
+      if (!sp.innate) actions.push(el('details', { class: 'mg-more' },
+        el('summary', { text: 'More' }),
+        el('button', { type: 'button', class: 'mg-btn mg-btn-quiet',
+          onclick: () => { if (confirm(`Remove ${sp.name} from your spellbook?`)) api.act('magic.forget', { spellId: String(sp.id) }); },
+          text: 'Remove from spellbook' })));
     } else {
       const gold = api.state?.character?.gold;
       actions.push(el('button', {

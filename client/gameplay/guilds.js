@@ -257,7 +257,7 @@ export function install(api) {
     const tabs = [
       { id: 'mine', label: `My Guilds (${ui.overview?.memberships?.length ?? 0})` },
       { id: 'directory', label: 'Directory' },
-      { id: 'order', label: invCount ? `Player Order (${invCount})` : 'Player Order' },
+      { id: 'order', label: invCount ? `Player Orders (${invCount})` : 'Player Orders' },
     ];
     return el('div', { class: 'gld-tabs', role: 'tablist', 'aria-label': 'Guild sections' },
       tabs.map((t) => el('button', {
@@ -415,6 +415,11 @@ export function install(api) {
         }, f.label))),
     ];
 
+    const perks = (entries) => el('details', { class: 'gld-perks' },
+      el('summary', { text: 'Services by rank' }),
+      el('div', { class: 'gld-chips' }, entries.map(({ label, rank }) =>
+        el('span', { class: 'gld-chip', text: rank > 0 ? `${label} · Rank ${rank}` : label }))));
+
     if (ui.dirFilter === 'all' || ui.dirFilter === 'families') {
       out.push(el('section', { class: 'gld-card' },
         el('h3', { class: 'gld-h', text: 'Classic Guild Families' }),
@@ -423,12 +428,12 @@ export function install(api) {
             el('div', { class: 'gld-dir-head' },
               el('strong', { text: f.name }),
               f.member ? el('span', { class: 'gld-badge gld-badge-mint', text: f.member.rankTitle }) : null,
-              f.inviteOnly ? el('span', { class: 'gld-badge', text: 'Secret Invite' }) : null,
+              f.inviteOnly ? el('span', { class: 'gld-badge', text: 'By invitation' }) : null,
               f.exclusiveVariant ? el('span', { class: 'gld-badge', text: 'Exclusive' }) : null),
             f.reputation != null ? el('p', { class: 'gld-meta', text: `Standing: ${f.reputation >= 0 ? `+${f.reputation}` : f.reputation}` }) : null,
             f.skills.length ? el('p', { class: 'gld-note', text: `Skills: ${f.skills.join(', ')}` }) : null,
             f.perks.length
-              ? el('div', { class: 'gld-chips' }, f.perks.map((p) => el('span', { class: 'gld-chip', text: `${p.label} (R${p.rank})` })))
+              ? perks(f.perks)
               : el('p', { class: 'gld-note', text: f.id === 'temple' ? 'See the 8 Temples below for patron perks.' : 'See the 10 Knightly Orders below for regional perks.' }))))));
     }
 
@@ -443,7 +448,7 @@ export function install(api) {
               t.member ? el('span', { class: 'gld-badge gld-badge-mint', text: t.member.rankTitle }) : null),
             el('p', { class: 'gld-meta', text: `Standing: ${t.reputation >= 0 ? `+${t.reputation}` : t.reputation}${t.blessing ? ` · Blessing: ${t.blessing}` : ''}` }),
             t.specialPerk ? el('p', { class: 'gld-note', text: t.specialPerk }) : null,
-            el('div', { class: 'gld-chips' }, t.perks.map((p) => el('span', { class: 'gld-chip', text: `${p.label} (R${p.rank})` }))))))));
+            perks(t.perks))))));
     }
 
     if (ui.dirFilter === 'all' || ui.dirFilter === 'orders') {

@@ -535,3 +535,10 @@
   height: 100%;
   background: var(--mkt-accent);
 }
+
+.mkt-board-layout { display: flex; flex-direction: column; gap: 0.75rem; }
+.mkt-create { display: grid; justify-items: start; gap: 0.5rem; }
+.mkt-create > section { width: 100%; min-width: 0; box-sizing: border-box; }
+@container menu-page (min-width: 48rem) {
+  .mkt-board-layout.is-form-open { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
+}

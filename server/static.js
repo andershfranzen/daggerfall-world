@@ -2,7 +2,7 @@
 // Only allow-listed extensions are served; dotfiles, traversal and symlinks escaping a root are refused.
 //
 // Two roots share one origin (see server/README.md, "Routing"):
-//   - the game client (client/): exact files only, e.g. /play.html, /main.js, /hud/*.js
+//   - the game client (client/): /play and exact files such as /main.js and /hud/*.js
 //   - the exported website (website/out/): /, /guide/, /development/, /_next/*, RSC payloads, 404.html
 import { realpathSync } from 'node:fs';
 import { realpath, stat, open } from 'node:fs/promises';
@@ -32,6 +32,7 @@ const MIME = {
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const IMMUTABLE = 'public, max-age=31536000, immutable';
+export const PLAY_PATH = '/play';
 // Unversioned game client scripts and styles must bypass CDN/browser TTL overrides (e.g. Cloudflare's
 // default 4-hour Browser Cache TTL on .js/.css) so players receive fixes immediately after a deploy.
 const CLIENT_NO_STORE = 'no-store, must-revalidate';
@@ -144,7 +145,7 @@ export function createStaticHandler(clientDir) {
   };
 }
 
-// Production handler: game client files first (exact match, no directory index), then the
+// Production handler: game client first (no directory index), then the
 // exported Next.js site with directory indexes, trailing-slash redirects and its 404 page.
 //
 // `fallback(req, res)` (dev mode) replaces the exported site: anything the game client does not
@@ -164,17 +165,24 @@ export function createSiteHandler({ clientDir, siteDir, fallback = null }) {
     const p = parseRequestPath(req.url);
     if (typeof p === 'number') return sendText(res, p, p === 400 ? 'Bad Request' : 'Not Found');
 
-    // 1. Game client: exact files only (never a directory index, so client/index.html cannot shadow /).
-    if (client && !p.dirStyle && (!fallback || req.method === 'GET' || req.method === 'HEAD')) {
-      const file = await client.lookup(p.segments);
-      if (file) return sendFile(req, res, file, 200, CLIENT_NO_STORE, { 'CDN-Cache-Control': 'no-store' });
+    // 1. The launcher has a canonical URL. Other client files are served at their exact paths.
+    if (client && (!fallback || req.method === 'GET' || req.method === 'HEAD')) {
+      const legacyPlayPath = p.pathname === '/play.html' || p.pathname === '/play/';
+      if (legacyPlayPath || !p.dirStyle) {
+        const segments = legacyPlayPath || p.pathname === PLAY_PATH ? ['play.html'] : p.segments;
+        const file = await client.lookup(segments);
+        if (file && legacyPlayPath) {
+          return sendText(res, 308, 'Permanent Redirect', { Location: PLAY_PATH + p.search });
+        }
+        if (file) return sendFile(req, res, file, 200, CLIENT_NO_STORE, { 'CDN-Cache-Control': 'no-store' });
+      }
     }
 
     // 2. Dev: Next.js dev server handles the website, HMR assets and its own 404s.
     if (fallback) return fallback(req, res);
 
     if (client && !site.exists && p.pathname === '/') {
-      return sendText(res, 302, 'Found', { Location: '/play.html' });
+      return sendText(res, 302, 'Found', { Location: PLAY_PATH + p.search });
     }
     // Optional website export supplied by the operator.
     if (p.dirStyle) {

@@ -2,7 +2,7 @@
 // Also hosts the gameplay shell: the browser API for client/gameplay features (gameplay/api.js),
 // the menus and HUD (gameplay/shell.js), account sign-in gating, action keys and gamepad input.
 
-import { Identity, cleanDisplayName, nameProblem } from './lib/identity.js';
+import { Identity, cleanDisplayName, cleanPlayerName, nameProblem, PLAYER_NAME_HINT } from './lib/identity.js';
 import { selectArena2, readDroppedEntries } from './lib/files.js';
 import { discoverInstalledArena2, isLoopbackPage } from './lib/local-assets.js';
 import { desktopBridge, discoverDesktopArena2, chooseDesktopArena2 } from './lib/desktop-bridge.js';
@@ -25,8 +25,7 @@ import { peerCoverage } from './gameplay/magic/concealment.js';
 import { shouldSkipFallbackAvatar } from './gameplay/actors/peerHybrid.js';
 import { MODE_ACTIONS, MODE_LABELS } from './gameplay/api.js';
 import {
-  BUG_DRAFT_KEY, BUG_REPORT_URL, PATCH_NOTES_FEED_URL,
-  parseInitialPlace, parseLatestPatchNote, isPatchNoteUnseen, markPatchNoteSeen,
+  BUG_DRAFT_KEY, BUG_REPORT_URL, parseInitialPlace,
   buildBugDraft, saveBugDraft, captureCanvasScreenshot, detectWebglRenderer,
 } from './lib/web-integration.js';
 
@@ -35,11 +34,9 @@ const ui = {
   canvas: $('view'), labels: $('labels'),
   landing: $('screen-landing'), loading: $('screen-loading'), failure: $('screen-failure'), hud: $('hud'),
   form: $('join-form'), name: $('name-input'), nameNote: $('name-note'),
-  drop: $('data-drop'), pick: $('data-pick'), dataStatus: $('data-status'), dataInput: $('data-input'),
+  dataField: $('data-field'), drop: $('data-drop'), pick: $('data-pick'), dataStatus: $('data-status'), dataInput: $('data-input'),
   resume: $('data-resume'), forget: $('data-forget'), cacheBox: $('data-cache'), cacheField: $('data-cache-field'), cacheStatus: $('data-cache-status'),
   enter: $('enter-btn'), formError: $('form-error'),
-  whatsNew: $('whats-new'), whatsNewLink: $('whats-new-link'), whatsNewBadge: $('whats-new-badge'),
-  whatsNewDate: $('whats-new-date'), whatsNewTitle: $('whats-new-title'),
   nameField: $('name-field'), accountGate: $('account-gate'),
   charSelector: $('char-selector'), charSlotCount: $('char-slot-count'), charSlots: $('char-slots'),
   charCreateBox: $('char-create-box'), charCreateTitle: $('char-create-title'), charCreateName: $('char-create-name'),
@@ -53,7 +50,7 @@ const ui = {
   failTitle: $('failure-title'), failMsg: $('failure-message'), failHint: $('failure-hint'),
   failRetry: $('failure-retry'), failFolder: $('failure-folder'), failReport: $('failure-report'), failBack: $('failure-back'),
   town: $('hud-town'), conn: $('hud-conn'), heading: $('hud-heading'),
-  peopleBtn: $('hud-people-btn'), count: $('hud-count'), helpBtn: $('hud-help-btn'), switchBtn: $('hud-switch-btn'), leaveBtn: $('hud-leave-btn'),
+  peopleBtn: $('hud-people-btn'), count: $('hud-count'), helpBtn: $('hud-help-btn'),
   roster: $('hud-roster'), rosterList: $('roster-list'), help: $('hud-help'),
   chatLog: $('chat-log'), chatForm: $('chat-form'), chatInput: $('chat-input'),
   banner: $('hud-banner'), bannerText: $('hud-banner-text'), reconnect: $('hud-reconnect-btn'), bannerLeave: $('hud-banner-leave-btn'),
@@ -213,11 +210,12 @@ function refreshLanding() {
   if (!signedIn && ui.name.value && problem) ui.nameNote.textContent = problem;
   else if (!ui.nameNote.dataset.sticky) ui.nameNote.textContent = '';
   const dataOk = hasValidArena2(S.data);
+  ui.dataField.hidden = dataOk && !replacingData;
   let gate = '';
   if (S.auth === 'checking') gate = 'Checking your account…';
   else if (!signedIn && !guestAllowed) gate = 'Sign in or create an account to enter the world.';
-  else if (signedIn) gate = `Signed in as ${S.account.username}.${dataOk || discoveringData ? '' : ' Upload your ARENA2 folder below to play.'}`;
-  else if (!dataOk && !discoveringData) gate = 'Upload your Daggerfall ARENA2 folder below to play.';
+  else if (signedIn) gate = `Signed in as ${S.account.username}.${dataOk || discoveringData ? '' : ' Choose your ARENA2 folder below to play.'}`;
+  else if (!dataOk && !discoveringData) gate = 'Choose your Daggerfall ARENA2 folder below to play.';
   ui.accountGate.textContent = gate;
   ui.accountGate.hidden = !gate;
   ui.accountGate.dataset.state = signedIn ? 'signed-in' : S.auth;
@@ -231,7 +229,7 @@ function refreshLanding() {
 
   ui.enter.disabled = !(nameOk && dataOk) || S.auth === 'checking' || Boolean(needsSelection);
   if (!dataOk) {
-    ui.enter.textContent = discoveringData ? 'Checking for ARENA2 game files…' : 'Upload ARENA2 folder to play';
+    ui.enter.textContent = discoveringData ? 'Checking for ARENA2 game files…' : 'Choose ARENA2 folder to play';
   } else if (signedIn && selected) {
     const isSwitch = Boolean(S.roster?.activeCharacterId && S.roster.activeCharacterId !== selected.id);
     if (isSwitch) {
@@ -313,6 +311,7 @@ function closeRosterDrawers() {
 }
 
 function openCreateDrawer(slot) {
+  $('char-create-name-help').textContent = PLAYER_NAME_HINT;
   closeRosterDrawers();
   S.createSlot = slot;
   if (ui.charCreateTitle) ui.charCreateTitle.textContent = `Create character in Slot ${slot}`;
@@ -355,18 +354,11 @@ function openArchiveDrawer(char) {
   if (!blockers.length) ui.charArchiveInput?.focus();
 }
 
-function syncHudSwitchButton() {
-  if (!ui.switchBtn) return;
-  const activeCount = (S.roster?.characters ?? []).filter((c) => c.status === 'active').length;
-  ui.switchBtn.hidden = !S.account || activeCount < 1;
-}
-
 function renderRosterSelector() {
   if (!ui.charSlots || !ui.charSelector) return;
   if (!S.account) {
     ui.charSelector.hidden = true;
     closeRosterDrawers();
-    syncHudSwitchButton();
     refreshLanding();
     return;
   }
@@ -517,7 +509,6 @@ function renderRosterSelector() {
   }
 
   ui.charSlots.replaceChildren(...cards);
-  syncHudSwitchButton();
   refreshLanding();
 }
 
@@ -559,7 +550,7 @@ async function startCharacterSlot() {
     ui.charCreateName?.focus();
     return;
   }
-  const clean = cleanDisplayName(rawName);
+  const clean = cleanPlayerName(rawName);
   if (ui.charCreateSubmit) ui.charCreateSubmit.disabled = true;
   try {
     const res = await rosterRequest('/api/characters/start', { slot: S.createSlot, name: clean });
@@ -685,11 +676,13 @@ function describeData(sel) {
 // can never replace a folder the player chose in the meantime.
 let dataSeq = 0;
 let discoveringData = false; // installed-data lookup in flight (localhost only)
+let replacingData = false; // the player requested a new folder from a load error
 
 function acceptData(items, source = 'folder') {
   dataSeq++;
   const sel = selectArena2(items);
   sel.source = source;
+  if (hasValidArena2(sel)) replacingData = false;
   if (!sel.problem && S.data && !S.data.problem && S.data.source === source && sameFiles(S.data.files, sel.files)) {
     describeData(S.data); // same folder again: keep the loaded town
   } else {
@@ -939,6 +932,7 @@ for (const target of [ui.drop, ui.landing]) {
   target.addEventListener('dragover', (e) => {
     if (![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
     e.preventDefault();
+    if (ui.dataField.hidden) return;
     ui.drop.dataset.prevState ??= ui.drop.dataset.state;
     ui.drop.dataset.state = 'dragover';
   });
@@ -951,6 +945,7 @@ for (const target of [ui.drop, ui.landing]) {
   target.addEventListener('drop', async (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (ui.dataField.hidden) return;
     const prev = ui.drop.dataset.prevState ?? 'empty';
     delete ui.drop.dataset.prevState;
     ui.drop.dataset.state = prev;
@@ -1386,6 +1381,7 @@ ui.loadingCancel.addEventListener('click', () => {
 
 ui.failRetry.addEventListener('click', () => S.failureRetry?.());
 ui.failFolder.addEventListener('click', () => {
+  replacingData = true;
   showScreen('landing');
   pickFolder();
 });
@@ -1458,31 +1454,6 @@ window.dfwBugDraft = {
   save: saveBugDraft,
   open: openBugReport,
 };
-
-async function loadWhatsNew() {
-  if (!ui.whatsNew || !ui.whatsNewLink || location.protocol === 'file:') return;
-  try {
-    const res = await fetch(PATCH_NOTES_FEED_URL, { headers: { Accept: 'application/json' }, cache: 'no-cache' });
-    if (!res.ok) return;
-    const entry = parseLatestPatchNote(await res.json());
-    if (!entry) return;
-    if (ui.whatsNewDate) {
-      ui.whatsNewDate.textContent = entry.date;
-      if (entry.date) ui.whatsNewDate.dateTime = entry.date;
-      ui.whatsNewDate.hidden = !entry.date;
-    }
-    if (ui.whatsNewTitle) ui.whatsNewTitle.textContent = entry.headline;
-    ui.whatsNewLink.href = entry.url;
-    if (ui.whatsNewBadge) ui.whatsNewBadge.hidden = !isPatchNoteUnseen(entry.id);
-    ui.whatsNewLink.addEventListener('click', () => {
-      markPatchNoteSeen(entry.id);
-      if (ui.whatsNewBadge) ui.whatsNewBadge.hidden = true;
-    });
-    ui.whatsNew.hidden = false;
-  } catch {
-    // Fail silently if patch notes feed is absent or unreachable.
-  }
-}
 
 // ---------------------------------------------------------------- networking
 
@@ -1733,8 +1704,6 @@ function reconnect() {
 
 ui.reconnect.addEventListener('click', () => { S.autoRetried = true; reconnect(); });
 ui.bannerLeave.addEventListener('click', () => leave());
-ui.leaveBtn.addEventListener('click', () => leave());
-ui.switchBtn?.addEventListener('click', () => leave({ switching: true }));
 
 function leave({ switching = false } = {}) {
   S.op++;
@@ -1940,15 +1909,24 @@ function renderRoster() {
   const people = [{ id: S.selfId, name: S.selfName, self: true }];
   for (const r of S.remotes.values()) people.push({ id: r.id, name: r.name, self: false });
   people.sort((a, b) => (b.self - a.self) || a.name.localeCompare(b.name));
-  ui.count.textContent = String(S.connected || S.screen === 'game' ? people.length : 0);
+  const nearby = S.connected || S.screen === 'game' ? S.remotes.size : 0;
+  ui.count.textContent = String(nearby);
+  $('roster-empty').hidden = nearby > 0;
   ui.rosterList.replaceChildren(...people.map((p) => {
     const li = document.createElement('li');
     li.dataset.id = p.id ?? '';
     if (p.self) li.classList.add('you');
-    const span = document.createElement('span');
-    span.className = 'roster-name';
-    span.textContent = p.name;
-    li.append(span);
+    const name = document.createElement(p.self ? 'span' : 'button');
+    name.className = p.self ? 'roster-name' : 'roster-name roster-peer';
+    name.textContent = p.name;
+    if (!p.self) {
+      name.type = 'button';
+      name.addEventListener('click', () => {
+        if (api.inspectPeer) api.inspectPeer(p.id);
+        else api.openPanel('party', { targetId: p.id });
+      });
+    }
+    li.append(name);
     if (p.self) {
       const you = document.createElement('small');
       you.textContent = ' (you)';
@@ -2013,6 +1991,16 @@ function togglePanel(panel, btn, force) {
 }
 ui.peopleBtn.addEventListener('click', () => togglePanel(ui.roster, ui.peopleBtn));
 ui.helpBtn.addEventListener('click', () => togglePanel(ui.help, ui.helpBtn));
+$('hud-help-close').addEventListener('click', () => {
+  togglePanel(ui.help, ui.helpBtn, false);
+  ui.helpBtn.focus();
+});
+$('hud-full-help').addEventListener('click', () => {
+  togglePanel(ui.help, ui.helpBtn, false);
+  ui.helpBtn.focus();
+  api.openPanel('help');
+});
+$('hud-social-btn').addEventListener('click', () => api.openPanel('party'));
 
 ui.menuBtn.addEventListener('click', () => (shell.isOpen ? shell.close() : api.openPanel('character')));
 
@@ -2084,6 +2072,7 @@ const actions = {
     else if (it.panel) api.openPanel(it.panel, it.args);
   },
   leave: () => leave(),
+  switchCharacter: () => leave({ switching: true }),
   chat: () => openChat(),
   people: () => togglePanel(ui.roster, ui.peopleBtn),
 };
@@ -2448,7 +2437,6 @@ setConn('idle');
 (ui.name.value ? ui.pick : ui.name).focus();
 requestAnimationFrame(frame);
 loadAccounts();
-loadWhatsNew();
 discoverDesktopData().then(discoverInstalledData).then(restoreSavedData);
 
 // Gameplay features (client/gameplay/features.js manifest). Failures are isolated per feature.

@@ -63,7 +63,7 @@ export function install(api) {
   function render(root) {
     root.replaceChildren();
     const v = healthView(api.state, S.status, S.minutes);
-    const wrap = el('section', { class: 'health-panel', 'data-health': '' });
+    const wrap = el('section', { class: 'health-panel menu-compact', 'data-health': '' });
     if (!v.ready) {
       wrap.append(el('p', { text: 'Create your character to see your health.' }));
       root.append(wrap);
@@ -85,10 +85,12 @@ export function install(api) {
       wrap.append(el('p', { 'data-lycanthrope': '' }, `${v.lycanthrope.form === 'werewolf' ? 'Werewolf' : 'Wereboar'} — ${v.lycanthrope.transformed ? 'in beast form' : 'in human form'}.`));
     }
     if (v.moons) {
-      wrap.append(el('div', { class: 'moons', 'data-moons': '' },
+      wrap.append(el('details', {},
+        el('summary', { text: 'Calendar and moons' }),
+        el('div', { class: 'moons', 'data-moons': '' },
         el('span', { class: 'moon' }, el('b', { text: 'Masser' }), v.moons.masser),
         el('span', { class: 'moon' }, el('b', { text: 'Secunda' }), v.moons.secunda),
-        el('span', { class: 'moon' }, el('b', { text: 'Personal date' }), v.date)));
+        el('span', { class: 'moon' }, el('b', { text: 'Personal date' }), v.date))));
     }
     const row = el('div', { class: 'row' });
     row.append(el('button', { type: 'button', text: 'Examine', onclick: () => api.act('conditions.status', {}) }));

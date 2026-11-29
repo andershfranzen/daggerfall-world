@@ -27,10 +27,11 @@ Only the section matching `data-screen` is visible (others carry `hidden`). Resp
 
 ## Landing — `#screen-landing`
 
-- `.panel.panel-landing` › `.panel-head` (`.back-link` to `/`, `h1#landing-title`, `.lede`)
+- `.panel.panel-landing` › `.panel-head` (`h1#landing-title`, decorative `.rule`)
 - `form#join-form`
   - `#name-input` (text, max 24) + `#name-note` (validation / “already active in another tab” notice)
-  - `#data-drop.drop[data-state]` — `empty` · `ready` · `warn` · `error` · `dragover`;
+  - `#data-field` is hidden when game files are ready. Its `#data-drop.drop[data-state]` —
+    `empty` · `ready` · `warn` · `error` · `dragover` —
     contains `#data-pick` button and `#data-status` text. Folder may be dropped onto it.
   - `#data-input` hidden directory file input (opened by `#data-pick`)
   - `#enter-btn.btn.btn-primary` (disabled until name + data are valid; label changes to

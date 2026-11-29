@@ -239,8 +239,7 @@ body[data-readied] #hud-ready-btn { color: var(--sh-accent); }
 }
 
 /* ------------------------------------------------------------------ menu dialog */
-/* One column: a top bar of seven section tabs, an optional sub-tab strip for the section's pages,
- * then the page. The `body` prefix outranks the older two-column rail geometry in hud/layout.css. */
+/* The shell frame uses the grid owned by hud/layout.css. */
 
 #game-menu {
   background: rgba(5, 8, 12, 0.62);
@@ -248,10 +247,6 @@ body[data-readied] #hud-ready-btn { color: var(--sh-accent); }
   font-size: calc(15px * var(--ui-scale));
 }
 body #game-menu .menu-frame {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr);
-  min-height: 0;
   overflow: hidden;
   background: linear-gradient(180deg, #2b2d32 0%, #1f2125 100%);
   border: 2px solid;
@@ -360,7 +355,7 @@ body #game-menu .menu-tab[data-group-start] { margin-top: 0; margin-left: 0; }
 .menu-subtab[data-contextual="true"]::before { content: "Open · "; color: var(--sh-text-mute); font-weight: 400; }
 body #game-menu :is(.menu-tab, .menu-subtab):focus-visible { outline: 2px solid var(--accent-hi); outline-offset: -2px; position: relative; z-index: 1; }
 
-.menu-main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.menu-main { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 body #game-menu .menu-head {
   display: flex;
   align-items: baseline;
@@ -709,3 +704,108 @@ body[data-hud-edit="true"] #hud-journey {
   pointer-events: auto;
 }
 .hud-edit-banner[hidden] { display: none; }
+
+/* The header and message row keep their footprint when the active page changes. */
+#game-menu:not([data-wizard="true"]) #menu-panel {
+  --font-ui: system-ui, sans-serif;
+  font: 0.9rem/1.45 var(--font-ui);
+  overflow-anchor: none;
+}
+#game-menu:not([data-wizard="true"]) #menu-panel :is(button, input, select, textarea) {
+  font-family: var(--font-ui);
+  letter-spacing: normal;
+}
+body #game-menu .menu-head { align-items: center; block-size: 3rem; box-sizing: border-box; }
+body #game-menu #menu-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#game-menu #menu-subtabs {
+  flex: 1 1 40%;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+#game-menu #menu-subtabs[aria-hidden="true"] { display: none; }
+#game-menu .menu-head:has(#menu-subtabs[aria-hidden="false"]) .menu-hint { display: none; }
+#game-menu #menu-subtabs .menu-subtab {
+  font-family: system-ui, sans-serif;
+  font-size: 0.82rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+#game-menu .menu-frame > #menu-notices {
+  grid-row: 3;
+  block-size: 2.35rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0.22rem 0.8rem;
+  display: grid;
+  align-content: center;
+  list-style: none;
+  background: #1b1e23;
+  border-top: 1px solid #343b44;
+  box-sizing: border-box;
+}
+#game-menu #menu-notices .toast {
+  margin: 0;
+  max-width: none;
+  padding-block: 0.25rem;
+  font: 500 0.83rem/1.35 system-ui, sans-serif;
+}
+#game-menu[data-wizard="true"] #menu-notices { display: none; }
+body[data-menu] #hud-toasts { visibility: hidden; }
+#game-menu .menu-frame > .menu-topbar #menu-tabs {
+  flex-wrap: nowrap;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+}
+body #game-menu .menu-topbar .menu-tab {
+  font-family: system-ui, sans-serif;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding-block: 0.3rem;
+}
+#game-menu .settings-nav button[aria-pressed="true"] {
+  background: var(--face-sapphire);
+  border-color: var(--accent);
+}
+#game-menu .settings-grid > [hidden] { display: none; }
+.menu-compact {
+  width: min(100%, 37rem);
+  margin-inline: auto;
+  align-self: center;
+  padding: clamp(0.9rem, 2.5vw, 1.5rem);
+  background: var(--surface-2, #252931);
+  border: 1px solid var(--border-subtle, #3d4650);
+  box-sizing: border-box;
+}
+.menu-compact > :first-child { margin-top: 0; }
+.menu-compact > :last-child { margin-bottom: 0; }
+.panel-body:has(> .menu-compact:only-child) { min-block-size: 100%; align-content: center; }
+.hud-popover-head { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
+#hud-popovers :is(#hud-full-help, #hud-social-btn) { margin-block-start: 0.6rem; }
+#hud-roster .roster-peer { background: transparent; padding: 0.25rem 0.5rem; border: 1px solid var(--border-strong); color: var(--text); cursor: pointer; }
+#hud-count { min-width: 2ch; display: inline-block; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  body #game-menu .menu-head { block-size: 3.25rem; }
+  body #game-menu .menu-head:has(#menu-subtabs[aria-hidden="false"]) #menu-title { max-width: 37%; font-size: 0.98rem; }
+  #game-menu #menu-subtabs { min-width: 4rem; }
+  #game-menu #menu-subtabs .menu-subtab { min-height: 2.1rem; }
+  #game-menu .menu-frame > #menu-notices { block-size: 2.9rem; }
+  #game-menu .settings-nav .btn { min-height: 2.55rem; }
+}
+#game-menu #menu-back { font: 600 0.8rem/1 system-ui, sans-serif; text-transform: none; letter-spacing: normal; }
