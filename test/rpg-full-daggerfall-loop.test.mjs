@@ -185,6 +185,11 @@ describe('[live] full "Play Daggerfall" two-player multiplayer loop + restart pe
   // Start at 3E405 4 Morning Star 13:30 (daytime).
   let fakeNowMs = Date.UTC(2026, 0, 1, 12, 0, 0);
   const buildFeatures = () => prodFeatures.map((f) => {
+    if (f.name === 'character') {
+      // Fix character rolls and guild practice awards so the training sessions
+      // reliably clear the real skill advancement thresholds.
+      return { name: f.name, install: (ctx) => f.install({ ...ctx, random: () => 0.9 }) };
+    }
     if (f.name === 'atmosphere') {
       return {
         name: 'atmosphere',
@@ -526,29 +531,32 @@ describe('[live] full "Play Daggerfall" two-player multiplayer loop + restart pe
     const afterRest1 = await warrior.stateWhere((m) => (m.character.atmosphere?.personalMinutes ?? 0) >= personalBefore + 600, 'personalMinutes advanced by 10 hours');
     assert.ok(afterRest1.character.atmosphere.personalMinutes >= personalBefore + 600, 'calendar personal clock advanced by 10 hours');
 
-    // Train additional Fighters Guild skills (resting 10h between sessions) to push Warrior to Level 2!
+    // Train additional Fighters Guild skills (resting 10h between sessions) to reach level 2.
     const lbBefore = afterRest1.character.character.skills['Long Blade'];
-    let leveledUp = afterRest1.character.character.level >= 2;
+    let levelSnap = afterRest1;
     const trainQueue = ['Critical Strike', 'Long Blade', 'Blunt Weapon', 'Axe'];
-    for (let round = 0; round < trainQueue.length && !leveledUp; round++) {
+    for (const skill of trainQueue) {
+      if (levelSnap.character.character.level >= 2) break;
       const tMark = warrior.messages.length;
       assert.equal((await warrior.act('npc.talk', { targetId: fightersNpc.id })).ok, true);
       warrior.cursor = tMark;
       const d = await warrior.next((m) => m.type === 'gameEvent' && m.event.kind === 'dialogue' && m.event.entityId === fightersNpc.id, 'fighters dialogue');
-      const tr = await warrior.act('npc.service', { targetId: fightersNpc.id, session: d.event.session, service: 'train', skill: trainQueue[round] });
+      const tr = await warrior.act('npc.service', { targetId: fightersNpc.id, session: d.event.session, service: 'train', skill });
       await warrior.act('npc.leave', {});
       if (tr.ok) {
+        const minutesBeforeTraining = levelSnap.character.atmosphere.personalMinutes;
         const rMark = warrior.messages.length;
-        const rest1Res = await warrior.act('rest.start', { mode: 'loiter', hours: 10 });
-    assert.equal(rest1Res.ok, true, rest1Res.error);
+        const rest = await warrior.act('rest.start', { mode: 'loiter', hours: 10 });
+        assert.equal(rest.ok, true, rest.error);
         warrior.cursor = rMark;
         await warrior.next((m) => m.type === 'gameEvent' && m.event.kind === 'rest' && m.event.state === 'done', 'rest done');
-        const st = await warrior.stateWhere(() => true);
-        if (st.character.character.level >= 2) leveledUp = true;
+        levelSnap = await warrior.stateWhere(
+          (m) => m.character.atmosphere.personalMinutes >= minutesBeforeTraining + 780,
+          'training and ten hours of loitering reflected in the RPG snapshot',
+        );
       }
     }
 
-    const levelSnap = await warrior.stateWhere(() => true);
     assert.ok(levelSnap.character.character.skills['Long Blade'] >= lbBefore, 'trained skill raised');
     assert.ok(levelSnap.character.character.level >= 2, `Warrior reached level 2 (got ${levelSnap.character.character.level})`);
     assert.ok(levelSnap.character.character.bonusPoints > 0, 'level-up granted attribute bonus points');

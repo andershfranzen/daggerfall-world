@@ -130,11 +130,11 @@ test('a folder without game files is refused; a real ARENA2 is validated and rem
 
 test('Play loads the game from the selected server and the world data loads with no prompt', { skip }, async () => {
   await page.click('#play');
-  await page.waitForURL(`${server.origin}/play.html`);
+  await page.waitForURL(`${server.origin}/play`);
   await page.waitForFunction(() => document.querySelector('#data-drop')?.dataset.source === 'desktop', null, { timeout: 30000 });
   assert.equal(await page.getAttribute('#data-drop', 'data-state'), 'ready');
   assert.match(await page.textContent('#data-status'), /5 files from the ARENA2 folder saved in the desktop app/);
-  assert.equal(await page.isHidden('#data-cache-field'), true, 'no browser copy is offered: the folder is read in place');
+  assert.equal(await page.isHidden('#data-field'), true, 'the complete game-data picker hides when desktop files are ready');
   assert.match(await page.evaluate(() => navigator.userAgent), /DaggerfallWorldDesktop\/\d/);
   await page.evaluate(() => { document.cookie = 'dfw_e2e=kept; max-age=3600; path=/'; localStorage.setItem('dfw.e2e', 'kept'); });
 });
@@ -219,7 +219,7 @@ test('navigation guard: other origins never load in the window; https links go t
   assert.deepEqual(opened, ['https://example.org/help', 'https://example.net/away']);
 
   await page.evaluate(() => { location.href = '/play.html?same-origin=1'; });
-  await page.waitForURL(/same-origin=1/);
+  await page.waitForURL(`${server.origin}/play?same-origin=1`);
   await page.waitForFunction(() => document.querySelector('#data-drop')?.dataset.source === 'desktop', null, { timeout: 30000 });
 });
 
@@ -255,7 +255,7 @@ test('F11 and Alt+Enter toggle fullscreen', { skip }, async () => {
   assert.equal(await isFullScreen(), true);
   await pressNative('F11');
   assert.equal(await isFullScreen(), false);
-  assert.match(page.url(), /\/play\.html/, 'the game kept running throughout');
+  assert.equal(new URL(page.url()).pathname, '/play', 'the game kept running throughout');
 });
 
 test('an unreachable server shows the connection-error screen with Retry and Switch Server', { skip }, async () => {
@@ -324,7 +324,7 @@ test('after a restart the app goes straight into the game with everything rememb
   assert.doesNotMatch(JSON.stringify(saved), /cookie|token|password|dfw_e2e/i);
 
   await start({ DFW_DESKTOP_TEST_PICK: '' }); // no picker available this time
-  await page.waitForURL(`${server.origin}/play.html`);
+  await page.waitForURL(`${server.origin}/play`);
   await page.waitForFunction(() => document.querySelector('#data-drop')?.dataset.source === 'desktop', null, { timeout: 30000 });
   assert.match(await page.textContent('#data-status'), /5 files from the ARENA2 folder/);
   const kept = await page.evaluate(() => ({ cookie: document.cookie.includes('dfw_e2e=kept'), storage: localStorage.getItem('dfw.e2e') }));
