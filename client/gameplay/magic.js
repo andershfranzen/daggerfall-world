@@ -364,7 +364,7 @@ export function install(api) {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (e.code !== CAST_KEY || e.repeat || e.ctrlKey || e.metaKey || e.altKey || api.modalOpen || inJourney || screen !== 'game') return;
+    if (e.defaultPrevented || e.code !== CAST_KEY || e.repeat || e.ctrlKey || e.metaKey || e.altKey || api.modalOpen || inJourney || screen !== 'game') return;
     const t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     e.preventDefault();

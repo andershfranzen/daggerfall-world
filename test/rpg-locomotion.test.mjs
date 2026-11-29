@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CollisionWorld, worldFromTown } from '../client/gameplay/collision/world.js';
-import { canResumeSwim, LOCO, maxBreath, newBody, stepBody, normalizeMods, publicBody, speedOf } from '../client/lib/locomotion.js';
+import { canResumeSwim, LOCO, maxBreath, newBody, stepBody, moveGround, normalizeMods, publicBody, speedOf } from '../client/lib/locomotion.js';
 import { movementMods, movementView, syncSwimBreath } from '../client/gameplay/movement.js';
 import { loadDungeon, loadInterior, openWorldData } from '../client/world/interiors/index.js';
 import { createCollision } from '../server/rpg/collision.js';
@@ -65,7 +65,7 @@ test('[stage 1] jumping clears a ledge too high to step onto', () => {
   // A 0.9 m platform ahead (-z); walking stops at its face, a running jump lands on top.
   const w = build({ boxes: [{ x0: -3, x1: 3, z0: -6, z1: -2, y1: 0.9 }] });
   const walk = newBody(0, 0, 0);
-  run(w, walk, { forward: 1 }, 1.5);
+  run(w, walk, { forward: 1 }, 1.5, { fatigue: 0 }); // Walking only, with no climbing.
   assert.ok(walk.z > -2, `walked into the face: ${walk.z}`);
   assert.equal(walk.y, 0);
   const b = newBody(0, -0.6, 0);
@@ -74,6 +74,18 @@ test('[stage 1] jumping clears a ledge too high to step onto', () => {
   assert.ok(b.z < -2.4, `on the platform: z ${b.z}`);
   assert.ok(Math.abs(b.y - 0.9) < 1e-3, `y ${b.y}`);
   assert.equal(b.mode, 'ground');
+});
+
+test('descending multiple walkable treads in one sweep stays grounded', () => {
+  const w = build({ boxes: [
+    { x0: -2, z0: 0, x1: 2, z1: 3, y1: 1.2 },
+    { x0: -2, z0: -1, x1: 2, z1: 0, y1: 0.6 },
+  ] });
+  const body = newBody(0, 0.3, 1.2);
+  moveGround(w, body, 0, -1.3, LOCO.height, false);
+  assert.equal(body.mode, 'ground');
+  assert.equal(body.z, -1.3);
+  assert.equal(body.y, 0);
 });
 
 test('[stage 2] walking off a high ledge falls; damage beyond the safe height, none under Slowfall', () => {
@@ -321,6 +333,7 @@ test('[asset] the Scourg Barrow coffin rim blocks a ground sweep but can be clim
     const falls = events.filter(e => e.kind === 'land' && e.damage > 0);
     assert.equal(falls.length, Number(open));
     assert.ok(open ? Math.abs(body.y - 38.4) < 0.001 : body.y >= y - 0.001);
+    run(w, body, {}, 0.3); // Let a blocked climb finish dropping to the floor.
     assert.equal(body.mode, 'ground');
   }
 });
@@ -587,4 +600,38 @@ test('[stage 3] climbing engages at natural off-normal angles, mid-air wall cont
   assert.ok(mantled, 'mantled onto narrow enclosed ledge');
   assert.equal(climber.mode, 'ground');
   assert.ok(Math.abs(climber.y - 2.5) < 0.05, `landed on ledge at y=${climber.y}`);
+});
+
+test('beginner climbing starts promptly and maintains grip while looking off the approach', () => {
+  const world = build({ walls: [{ a: [-10, -3], b: [10, -3], y1: 4 }] });
+  const body = newBody(0, -2.6, 0);
+  const events = run(world, body, { forward: 1 }, 0.72);
+  assert.ok(events.some(e => e.kind === 'climb' && e.start));
+  assert.equal(body.mode, 'climb');
+  const before = body.y;
+  run(world, body, { yaw: Math.PI / 3, forward: 1 }, 0.6);
+  assert.equal(body.mode, 'climb');
+  assert.ok(body.y > before + 0.4);
+  run(world, body, {}, 1);
+  assert.equal(body.mode, 'ground');
+});
+
+test('landing without forward input clears an unfinished wall grab', () => {
+  const world = build({ walls: [{ a: [-10, -3], b: [10, -3], y1: 4 }] });
+  const body = Object.assign(newBody(0, -2.65, 0.5), { mode: 'air', climbHold: 0.06 });
+  run(world, body, {}, 0.04);
+  assert.equal(body.climbHold, 0);
+});
+
+test('a low ceiling releases the climb and allows the player to back away', () => {
+  const world = build({
+    walls: [{ a: [-10, -3], b: [10, -3], y1: 4 }],
+    floors: [{ x0: -2, x1: 2, z0: -4, z1: -2, y: 2.45 }],
+  });
+  const body = newBody(0, -2, 0);
+  const events = run(world, body, { forward: 1 }, 3);
+  assert.equal(events.filter(e => e.kind === 'climb' && e.start).length, 1);
+  assert.equal(body.mode, 'ground');
+  run(world, body, { forward: -1 }, 0.5);
+  assert.ok(body.z > -2);
 });

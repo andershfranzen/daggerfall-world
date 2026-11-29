@@ -157,7 +157,6 @@ export function install(api) {
   }
 
   function render(container) {
-    const previousStepBody = ui.container?.querySelector('.cc-step-body');
     ui.container = container;
     container.classList.add('cc-panel');
     const ch = character();
@@ -178,8 +177,12 @@ export function install(api) {
       if (ch.draft) ui.draft.syncRoll(ch.draft);
       const step = ui.draft.step;
       const entering = step !== ui.lastStep;
-      const scroll = entering ? 0 : previousStepBody?.scrollTop ?? 0;
+      // The shell detaches the old panel body before calling render, and a detached element reports
+      // scrollTop 0, so the step's scroll is tracked live instead of read back from the old DOM.
+      if (entering) ui.stepScroll = 0;
+      const scroll = ui.stepScroll ?? 0;
       const stepBody = renderWizard(container, ui.draft, ctl, { entering });
+      stepBody.addEventListener('scroll', () => { ui.stepScroll = stepBody.scrollTop; }, { passive: true });
       const menu = container.closest?.('#game-menu');
       if (menu) menu.dataset.wizard = 'true';
       ui.lastStep = step;
@@ -212,7 +215,15 @@ export function install(api) {
     }
   }
 
-  api.registerPanel(PANEL, 'Character', (container) => render(container));
+  // Redraw only when the sheet or creation record changes. The rest of the private record ticks on
+  // its own (survival.lastMinutes advances every few seconds), and redrawing the creator for that
+  // reset scroll, closed open dropdowns and interrupted custom class creation.
+  api.registerPanel(PANEL, 'Character', (container) => render(container), {
+    watch: (state) => {
+      const rpg = state?.character;
+      return rpg && typeof rpg === 'object' ? rpg.character ?? null : null;
+    },
+  });
 
   // Server rejections arrive as error toasts; while a character request is in flight, show it in the panel.
   api.on('message', (m) => {

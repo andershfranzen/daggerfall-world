@@ -217,7 +217,7 @@ export function install(api) {
   // ------------------------------------------------------------------ events
 
   globalThis.addEventListener?.('keydown', (e) => {
-    if (e.code !== MOUNT_KEY || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.code !== MOUNT_KEY || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable) return;
     if (doc?.body?.dataset.screen !== 'game' || api.modalOpen || api.movementLocked) return;

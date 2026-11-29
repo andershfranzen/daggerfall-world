@@ -48,8 +48,6 @@ export const MOVE_BINDING_LABELS = Object.freeze({
   lookDown: 'Look down',
 });
 
-const MOVE_RESERVED = new Set(['Escape', 'Tab', 'Enter', 'NumpadEnter']);
-
 export const DEFAULT_GAMEPAD_SETTINGS = Object.freeze({
   lookSensitivity: 1,
   deadzone: 0.18,
@@ -133,31 +131,23 @@ export const MOVABLE_HUD_WIDGETS = Object.freeze([
 ]);
 
 export function normalizeMoveBindings(saved) {
-  const out = { ...DEFAULT_MOVE_BINDINGS };
-  if (!saved || typeof saved !== 'object') return out;
-  for (const [action, code] of Object.entries(saved)) {
-    if (!(action in DEFAULT_MOVE_BINDINGS)) continue;
-    if (code === null) { out[action] = null; continue; }
-    if (typeof code !== 'string' || !/^[A-Za-z0-9]{2,20}$/.test(code) || MOVE_RESERVED.has(code)) continue;
-    out[action] = code;
-  }
-  const seen = new Set();
-  for (const action of Object.keys(DEFAULT_MOVE_BINDINGS)) {
-    const c = out[action];
-    if (!c) continue;
-    if (seen.has(c)) out[action] = null;
-    else seen.add(c);
-  }
-  return out;
+  return normalizeBindings(saved, DEFAULT_MOVE_BINDINGS);
 }
 
 export function rebindMove(moveBindings, action, code) {
-  if (!(action in DEFAULT_MOVE_BINDINGS)) throw new Error(`Unknown movement action ${action}`);
-  if (code && MOVE_RESERVED.has(code)) throw new Error(`${keyLabel(code)} is reserved.`);
-  const out = { ...moveBindings };
-  for (const a of Object.keys(out)) if (code && out[a] === code) out[a] = null;
-  out[action] = code || null;
-  return out;
+  return rebind(moveBindings, action, code);
+}
+
+function clearConflicts(bindings, assigned) {
+  const used = new Set(Object.values(assigned));
+  return Object.fromEntries(Object.entries(bindings).map(([action, code]) => [action, used.has(code) ? null : code]));
+}
+
+/** A newly assigned key takes ownership across both keyboard binding groups. */
+export function setKeyboardBinding(settings, kind, action, code) {
+  const [group, other] = kind === 'move' ? ['moveBindings', 'bindings'] : ['bindings', 'moveBindings'];
+  settings[group] = rebind(settings[group], action, code);
+  settings[other] = clearConflicts(settings[other], { [action]: code });
 }
 
 export function normalizeGamepadSettings(raw) {
@@ -242,6 +232,8 @@ export function normalizeHudLayout(raw) {
 export function normalizeSettings(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  const moveBindings = normalizeMoveBindings(src.moveBindings);
+  const bindings = clearConflicts(normalizeBindings(src.bindings), moveBindings);
   return {
     sensitivity: num(src.sensitivity, 0.2, 3, 1),
     invertY: src.invertY === true,
@@ -251,8 +243,8 @@ export function normalizeSettings(raw) {
     classicCompass: src.classicCompass === true,
     touchControls: src.touchControls === true,
     locale: normalizeLocaleCode(src.locale ?? DEFAULT_LOCALE),
-    bindings: normalizeBindings(src.bindings),
-    moveBindings: normalizeMoveBindings(src.moveBindings),
+    bindings,
+    moveBindings,
     gamepad: normalizeGamepadSettings(src.gamepad),
     camera: normalizeCameraPrefs(src.camera),
     hudLayout: normalizeHudLayout(src.hudLayout),
@@ -488,26 +480,12 @@ export function createShell({ api, input, actions, settings }) {
   Object.assign(settings, normalizeSettings(settings));
 
   // ---- Runtime adapter for remapped keyboard movement/look, gamepad remapping, mouse smoothing, movement accel & camera recoil.
-  const customHeld = new Set();
   let smoothYaw = 0, smoothPitch = 0;
   let smoothFwd = 0, smoothStrafe = 0;
   let recoilPitch = 0;
   let prevPadAxes = [0, 0, 0, 0];
 
   const isTypingEl = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-
-  if (typeof window !== 'undefined') {
-    window.addEventListener('keydown', (e) => {
-      if (!input.active?.() || isTypingEl(document.activeElement)) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (Object.values(settings.moveBindings || {}).includes(e.code)) {
-        customHeld.add(e.code);
-        e.preventDefault();
-      }
-    });
-    window.addEventListener('keyup', (e) => customHeld.delete(e.code));
-    window.addEventListener('blur', () => customHeld.clear());
-  }
 
   // Wrap input.setPadAxes, input.axes, and input.look so remapped movement/look keys, gamepad axes/deadzone/inversion,
   // mouse smoothing, and movement acceleration take effect live without mutating client/input.js.
@@ -538,7 +516,7 @@ export function createShell({ api, input, actions, settings }) {
         return { forward: 0, strafe: 0 };
       }
       const mb = settings.moveBindings || DEFAULT_MOVE_BINDINGS;
-      const down = (code) => !!code && (customHeld.has(code) || input.keys?.has(code));
+      const down = (code) => !!code && (input.keys?.has(code));
       const [lx, ly] = prevPadAxes;
       const touchMove = api._touchState?.move ?? { forward: 0, strafe: 0 };
       const clamp1 = (v) => Math.max(-1, Math.min(1, v));
@@ -567,7 +545,7 @@ export function createShell({ api, input, actions, settings }) {
       for (const k of savedKeys) input.keys?.add(k);
 
       const mb = settings.moveBindings || DEFAULT_MOVE_BINDINGS;
-      const down = (code) => !!code && (customHeld.has(code) || savedKeys.has(code));
+      const down = (code) => !!code && (savedKeys.has(code));
       let keyYaw = 0, keyPitch = 0;
       if (!isTypingEl(document.activeElement)) {
         keyYaw = ((down(mb.turnRight) || down(mb.turnRightAlt) ? 1 : 0) - (down(mb.turnLeft) || down(mb.turnLeftAlt) ? 1 : 0)) * 2.2 * dt;
@@ -861,23 +839,10 @@ export function createShell({ api, input, actions, settings }) {
     const { kind, action } = typeof rebinding === 'string' ? { kind: 'action', action: rebinding } : rebinding;
     rebinding = null;
     if (e.code === 'Escape') { renderPanel(); return; }
-    if (kind === 'move') {
-      if (e.code === 'Backspace' || e.code === 'Delete') settings.moveBindings = rebindMove(settings.moveBindings, action, null);
-      else {
-        try { settings.moveBindings = rebindMove(settings.moveBindings, action, e.code); }
-        catch (err) { api.message(err.message, { kind: 'error' }); }
-      }
-    } else if (e.code === 'Backspace' || e.code === 'Delete') {
-      settings.bindings = rebind(settings.bindings, action, null);
-    } else {
-      try { settings.bindings = rebind(settings.bindings, action, e.code); }
-      catch (err) { api.message(err.message, { kind: 'error' }); }
-    }
-    saveSettings(settings);
-    renderTabs();
-    renderPanel();
-    updateHelp();
-    api.emit('settingsChanged', settings);
+    const code = e.code === 'Backspace' || e.code === 'Delete' ? null : e.code;
+    try { setKeyboardBinding(settings, kind, action, code); }
+    catch (err) { api.message(err.message, { kind: 'error' }); }
+    api._shellContext.apply();
     $(kind === 'move' ? `mbind-${action}` : `bind-${action}`)?.focus();
   }, true);
 
@@ -1160,6 +1125,8 @@ export function createShell({ api, input, actions, settings }) {
   updateHelp();
 
   function applySettings() {
+    input.setMoveBindings?.(settings.moveBindings);
+    input.setTraversalBindings?.(settings.bindings, settings.moveBindings);
     input.sensitivity = settings.sensitivity;
     input.invertY = settings.invertY;
     const cam = settings.camera ?? DEFAULT_CAMERA_PREFS;
@@ -1452,7 +1419,7 @@ const builtinPanels = {
 
     // 5. Keyboard Movement & Look Bindings (full remapping)
     grid.append(card('move-bindings', t('settings.moveBindings'),
-      h('p', { class: 'settings-note', text: 'Click any movement or look action and press a key. Backspace clears · Esc cancels.' }),
+      h('p', { class: 'settings-note', text: 'Click any movement or look action and press a key. Reusing a key moves it to the new binding. Backspace clears · Esc cancels.' }),
       h('div', { class: 'bindings-grid' }, ...Object.keys(DEFAULT_MOVE_BINDINGS).map((action) => h('div', { class: 'binding' },
         h('span', { class: 'binding-name', id: `mbind-label-${action}`, text: MOVE_BINDING_LABELS[action] }),
         h('button', {
@@ -1463,13 +1430,17 @@ const builtinPanels = {
         }),
       ))),
       h('div', { class: 'menu-actions' },
-        h('button', { type: 'button', id: 'reset-move-binds', class: 'btn btn-small', onclick: () => { settings.moveBindings = { ...DEFAULT_MOVE_BINDINGS }; apply(); }, text: t('settings.restoreMove') }),
+        h('button', { type: 'button', id: 'reset-move-binds', class: 'btn btn-small', onclick: () => {
+          settings.moveBindings = { ...DEFAULT_MOVE_BINDINGS };
+          settings.bindings = clearConflicts(settings.bindings, settings.moveBindings);
+          apply();
+        }, text: t('settings.restoreMove') }),
       ),
     ));
 
     // 6. Keyboard Action Bindings
     grid.append(card('bindings', t('settings.bindings'),
-      h('p', { class: 'settings-note', text: 'Pick an action, then press a key. Backspace clears · Esc cancels.' }),
+      h('p', { class: 'settings-note', text: 'Pick an action, then press a key. Reusing a key moves it to the new binding. Backspace clears · Esc cancels.' }),
       h('div', { class: 'bindings-grid' }, ...Object.keys(DEFAULT_BINDINGS).map((action) => h('div', { class: 'binding' },
         h('span', { class: 'binding-name', id: `bind-label-${action}`, text: BINDING_LABELS[action] }),
         h('button', {
@@ -1480,7 +1451,11 @@ const builtinPanels = {
         }),
       ))),
       h('div', { class: 'menu-actions' },
-        h('button', { type: 'button', id: 'reset-action-binds', class: 'btn btn-small', onclick: () => { settings.bindings = { ...DEFAULT_BINDINGS }; apply(); }, text: t('settings.restoreKeys') }),
+        h('button', { type: 'button', id: 'reset-action-binds', class: 'btn btn-small', onclick: () => {
+          settings.bindings = { ...DEFAULT_BINDINGS };
+          settings.moveBindings = clearConflicts(settings.moveBindings, settings.bindings);
+          apply();
+        }, text: t('settings.restoreKeys') }),
       ),
     ));
 

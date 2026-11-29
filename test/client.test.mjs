@@ -45,6 +45,18 @@ test('predictor follows input and reconciles to authoritative history', () => {
   near(p.renderX, 50); near(p.renderZ, 50);
 });
 
+test('predictor matches a stair snapshot to its historical foot height', () => {
+  const p = new Predictor();
+  p.reset(0, 0);
+  p.advanceTo(0, -0.2, 0.05, 0.05, 0.4);
+  p.advanceTo(0, -0.4, 0.05, 0.10, 0.8);
+  p.advanceTo(0, -0.6, 0.05, 0.15, 1.2);
+  near(p.reconcile(0, -0.2, 0.17, 0.4).y, 0.4);
+  near(p.z, -0.6);
+  p.advanceTo(0, -0.2, 0.05, 0.20, 3.4);
+  near(p.reconcile(0, -0.2, 0.22, 3.4).y, 3.4);
+});
+
 test('predictor corrects to the server when stationary', () => {
   const p = new Predictor();
   p.reset(1, 1);

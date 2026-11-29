@@ -141,16 +141,6 @@ export function install(api) {
     });
   };
 
-  // "I" opens the inventory from the game view.
-  if (typeof window !== 'undefined') {
-    window.addEventListener('keydown', (e) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || api.modalOpen) return;
-      const t = e.target;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (e.code === 'KeyI') { e.preventDefault(); api.openPanel('inventory'); }
-    });
-  }
-
   function iconImg(item, size = 'md') {
     const box = el('span', { class: `inv-icon inv-icon-${size}`, 'aria-hidden': 'true' });
     const ch = rpg()?.character || {};

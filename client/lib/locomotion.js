@@ -35,8 +35,8 @@ export const LOCO = Object.freeze({
   slowScale: 0.5, // classic walk-slowly modifier (Alt held), approximation
   wadeDepth: 1.0, // water deeper than this over the feet makes the body swim
   floatDepth: 1.45, // a swimmer at rest floats with feet this far below the surface (head above)
-  climbDelay: 1.15, // s pushing against a wall before climbing starts at Climbing 0 (approximation)
-  climbDelayMin: 0.2,
+  climbDelay: 0.55, // s pushing against a wall before climbing starts at Climbing 0 (approximation)
+  climbDelayMin: 0.15,
   climbSpeed: 0.85, // m/s up a wall at Climbing 0 (approximation)
   climbSkillBonus: 1.4, // m/s added at Climbing 100
   levitateSpeed: SPEED,
@@ -55,7 +55,7 @@ export const MODES = Object.freeze(['ground', 'air', 'climb', 'swim', 'levitate'
 export function newBody(x, z, y = null) {
   return {
     x, z, y, vy: 0, mode: 'ground', crouch: false, running: false,
-    peak: null, breath: null, underwater: false, drownT: 0, climbHold: 0, jumpSeq: null, moving: false, slow: false, speed: 0,
+    peak: null, breath: null, underwater: false, drownT: 0, climbHold: 0, climbYaw: null, climbObstructed: false, jumpSeq: null, moving: false, slow: false, speed: 0,
   };
 }
 
@@ -203,23 +203,18 @@ export function stepBody(world, body, input, dt, modsIn) {
   const x0 = body.x, z0 = body.z;
   let tx = x0 + vx * dt, tz = z0 + vz * dt;
   const height = bodyHeight(body);
+  if (f <= 0.5 || (body.climbObstructed && Math.cos(yaw - body.climbYaw) < 0.25)) body.climbObstructed = false;
+  const wantsClimb = !body.climbObstructed && f > 0.5 && Math.abs(s) < f && !mods.mounted && !body.crouch && mods.fatigue > 0;
+  const skill = mods.climbSpell ? 100 : Math.min(100, mods.climbing + mods.climbingBonus);
 
   if (body.mode === 'ground') {
     if (moving) moveGround(world, body, tx, tz, height, mods.waterWalk);
-    // Walked off an edge higher than a stair: fall instead of snapping down.
-    // Pushing into a wall: start climbing after the delay. Measure progress along the facing vector
-    // so approaching a wall slightly off-perpendicular (~35 deg) still engages without triggering on glancing slides.
-    const intendedDist = Math.hypot(tx - x0, tz - z0);
-    const fwdDist = (body.x - x0) * Math.sin(yaw) - (body.z - z0) * Math.cos(yaw);
-    const pushed = moving && f > 0.5 && Math.abs(s) < 0.5 && intendedDist > 1e-6 && fwdDist < intendedDist * 0.35;
-    if (pushed && !mods.mounted && !body.crouch && mods.fatigue > 0 && world) {
-      body.climbHold += dt;
-      const skill = mods.climbSpell ? 100 : Math.min(100, mods.climbing + mods.climbingBonus);
-      const delay = Math.max(LOCO.climbDelayMin, LOCO.climbDelay - skill / 100);
-      if (body.climbHold >= delay && wallAhead(world, body, yaw)) {
-        body.mode = 'climb'; body.vy = 0; body.climbHold = 0; body.peak = null;
-        events.push({ kind: 'climb', start: true });
-      }
+    const pressingWall = blockedForward(body, x0, z0, vx * dt, vz * dt, yaw);
+    if (!pressingWall) body.climbObstructed = false;
+    const delay = Math.max(LOCO.climbDelayMin, LOCO.climbDelay - skill / 250);
+    if (body.mode === 'ground' && wantsClimb && !jumpPressed && world
+      && pressingWall && wallAhead(world, body, yaw, world.player.step)) {
+      gripWall(body, yaw, dt, delay, events);
     } else body.climbHold = 0;
     if (body.mode === 'ground' && jumpPressed && !mods.mounted && mods.fatigue > 0
       && (!world || world.fits(body.x, body.z, body.y + 0.05, { height }))) {
@@ -230,8 +225,8 @@ export function stepBody(world, body, input, dt, modsIn) {
     }
     if (body.running && moving) events.push({ kind: 'exert', fatigue: LOCO.runFatigue * mods.exertion * dt, skill: 'Running', seconds: dt });
   } else if (body.mode === 'climb') {
-    const skill = mods.climbSpell ? 100 : Math.min(100, mods.climbing + mods.climbingBonus);
-    if (f <= 0 || mods.fatigue <= 0 || !world) {
+    const gripYaw = body.climbYaw ?? yaw;
+    if (f <= 0 || Math.cos(yaw - gripYaw) < 0.25 || mods.fatigue <= 0 || !world) {
       // Let go: fall from here.
       body.mode = 'air'; body.vy = 0; body.peak = body.y;
       events.push({ kind: 'climb', stop: true });
@@ -243,7 +238,7 @@ export function stepBody(world, body, input, dt, modsIn) {
       // Try to get over the top: full clearance over thin fences/walls, or a partial step onto a
       // narrow/enclosed ledge with floor support (even under a low ceiling).
       const reach = world.player.radius * 2 + 0.3;
-      const dirX = Math.sin(yaw), dirZ = -Math.cos(yaw);
+      const dirX = Math.sin(gripYaw), dirZ = -Math.cos(gripYaw);
       const fx = body.x + dirX * reach, fz = body.z + dirZ * reach;
       const m = world.move(body.x, body.z, fx, fz, { y: body.y, fly: true, height: LOCO.height });
       if (!m.blocked) {
@@ -265,7 +260,8 @@ export function stepBody(world, body, input, dt, modsIn) {
             mantled = true;
           }
         }
-        if (!mantled && !wallAhead(world, body, yaw)) {
+        if (!mantled && (!rose || !wallAhead(world, body, gripYaw, FLY_STEP))) {
+          body.climbObstructed = !rose;
           body.mode = 'air'; body.vy = 0; body.peak = body.y;
           events.push({ kind: 'climb', stop: true });
         }
@@ -278,17 +274,10 @@ export function stepBody(world, body, input, dt, modsIn) {
       const st = { y: body.y, fly: true, height };
       const m = world.move(x0, z0, tx, tz, st);
       body.x = m.x; body.z = m.z;
-      if (body.mode === 'air' && body.vy >= -1.0 && !mods.mounted && mods.fatigue > 0 && f > 0.5 && Math.abs(s) < 0.5) {
-        const intendedDist = Math.hypot(tx - x0, tz - z0);
-        const fwdDist = (body.x - x0) * Math.sin(yaw) - (body.z - z0) * Math.cos(yaw);
-        if (m.blocked && intendedDist > 1e-6 && fwdDist < intendedDist * 0.35 && wallAhead(world, body, yaw)) {
-          body.climbHold += dt;
-          if (body.climbHold >= 0.15) {
-            body.mode = 'climb'; body.vy = 0; body.climbHold = 0; body.peak = null;
-            events.push({ kind: 'climb', start: true });
-          }
-        } else body.climbHold = 0;
-      }
+      if (body.mode === 'air' && body.vy >= -3 && wantsClimb && m.blocked
+        && blockedForward(body, x0, z0, vx * dt, vz * dt, yaw) && wallAhead(world, body, yaw, FLY_STEP)) {
+        gripWall(body, yaw, dt, 0.08, events);
+      } else body.climbHold = 0;
       if (m.blocked && body.mode === 'swim' && waterY !== null && body.y >= waterY - LOCO.floatDepth - 0.1) {
         // Climb out of the water onto a ledge at most one stair above the surface: probe the floor just past
         // the edge and vault onto it when the body fits there.
@@ -304,8 +293,9 @@ export function stepBody(world, body, input, dt, modsIn) {
           }
         }
       }
-    } else if (moving) {
-      body.x = tx; body.z = tz;
+    } else {
+      body.climbHold = 0;
+      if (moving) { body.x = tx; body.z = tz; }
     }
     if (body.mode === 'air') stepAir(world, body, dt, mods, height, events);
     else if (body.mode === 'swim') stepSwim(world, body, dt, mods, rise, height, events);
@@ -344,25 +334,42 @@ function clampAxis(v) {
   return Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0;
 }
 
-function moveGround(world, body, tx, tz, height, waterWalk) {
+export function moveGround(world, body, tx, tz, height, waterWalk) {
   if (!world) { body.x = tx; body.z = tz; return; }
-  const before = body.y;
-  const st = { y: body.y, height: height === LOCO.height ? undefined : height, waterWalk };
+  const st = { y: body.y, height: height === LOCO.height ? undefined : height, waterWalk, stopAtDrop: true };
   const m = world.move(body.x, body.z, tx, tz, st);
   body.x = m.x; body.z = m.z;
-  if (before - m.y > world.player.step) {
+  const before = m.dropFrom;
+  if (before !== undefined) {
     // Over a drop. While part of the footprint is still on the ledge the body stays on it; otherwise it
     // keeps its height and falls from the edge.
     body.y = before;
-    if (!(supportAt(world, m.x, m.z, before, 0.05) >= before - 0.05)) { body.mode = 'air'; body.vy = 0; body.peak = before; }
+    const support = supportAt(world, m.x, m.z, before, 0.05);
+    if (support === null || support < before - 0.05) { body.mode = 'air'; body.vy = 0; body.peak = before; }
   } else body.y = m.y;
 }
 
-/** Something solid in front of the body between knee and head height. */
-function wallAhead(world, body, yaw) {
+/** Require a substantial loss of forward progress so glancing slides do not grab the wall. */
+function blockedForward(body, x, z, dx, dz, yaw) {
+  const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+  const intended = dx * fx + dz * fz;
+  const progress = (body.x - x) * fx + (body.z - z) * fz;
+  return intended > 1e-6 && progress < intended * 0.48;
+}
+
+function wallAhead(world, body, yaw, step) {
   const d = world.player.radius + 0.2;
   const x = body.x + Math.sin(yaw) * d, z = body.z - Math.cos(yaw) * d;
-  return !world.fits(x, z, body.y, { height: LOCO.height, step: FLY_STEP });
+  // Probe below shoulder height so a low ceiling cannot be mistaken for a wall to climb.
+  return !world.fits(x, z, body.y, { height: 1.25, step });
+}
+
+function gripWall(body, yaw, dt, delay, events) {
+  body.climbHold += dt;
+  if (body.climbHold < delay) return;
+  body.mode = 'climb'; body.vy = 0; body.climbHold = 0; body.peak = null;
+  body.climbYaw = yaw;
+  events.push({ kind: 'climb', start: true });
 }
 
 function stepAir(world, body, dt, mods, height, events) {

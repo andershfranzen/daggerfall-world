@@ -29,6 +29,13 @@ function typingTarget(el) {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 }
 
+/** Browser shortcuts use modifiers in combination with another key. */
+export function hasShortcutModifier(e) {
+  return (e.ctrlKey && !e.code.startsWith('Control'))
+    || (e.metaKey && !e.code.startsWith('Meta'))
+    || (e.altKey && !e.code.startsWith('Alt'));
+}
+
 export const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 
 /** Apply a radial dead zone to a stick, rescaling so output still reaches 1. */
@@ -95,6 +102,7 @@ export class Input {
   constructor(canvas) {
     this.canvas = canvas;
     this.keys = new Set();
+    this.moveCodes = MOVE_CODES;
     /** Held traversal keys (run, walk slowly, jump/rise, crouch/dive): codes from setTraversalBindings. */
     this.held = new Set();
     this.traversalCodes = new Set(['ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight']);
@@ -123,14 +131,15 @@ export class Input {
 
     const down = (e) => {
       if (!this.active() || typingTarget(document.activeElement)) return;
+      const slowAlt = e.altKey && this.traversal.slow.some((code) => code.startsWith('Alt') && this.held.has(code));
+      const slowMove = slowAlt && this.moveCodes.has(e.code) && !e.ctrlKey && !e.metaKey;
+      if (hasShortcutModifier(e) && !slowMove) return;
       // Traversal keys are held, including modifiers (Shift to run, Alt to walk slowly).
       if (this.traversalCodes.has(e.code)) {
         this.held.add(e.code);
         if (e.code.startsWith('Alt')) e.preventDefault(); // keep the browser menu bar shut
       }
-      const slowAlt = e.altKey && this.traversal.slow.some((code) => code.startsWith('Alt') && this.held.has(code));
-      if (e.ctrlKey || e.metaKey || (e.altKey && !slowAlt)) return;
-      if (MOVE_CODES.has(e.code)) {
+      if (this.moveCodes.has(e.code)) {
         this.keys.add(e.code);
         e.preventDefault();
       }
@@ -274,15 +283,23 @@ export class Input {
    * Keys whose held state drives traversal: `{run, slow, jump, crouch}` -> KeyboardEvent.code (or arrays).
    * The run key also counts with either Shift, and slow with either Alt, as in the classic controls.
    */
-  setTraversalBindings(b = {}) {
+  setTraversalBindings(b = {}, moveBindings = {}) {
+    const used = new Set([...Object.values(b), ...Object.values(moveBindings)]);
+    const aliases = (key, type) => key === type + 'Left' || key === type + 'Right'
+      ? [type + 'Left', type + 'Right'].filter(code => !used.has(code)) : [];
     const list = (v, extra = []) => [...new Set([...(Array.isArray(v) ? v : v ? [v] : []), ...extra])];
     this.traversal = {
-      run: list(b.run, b.run === 'ShiftLeft' || b.run === 'ShiftRight' ? ['ShiftLeft', 'ShiftRight'] : []),
-      slow: list(b.slow, b.slow === 'AltLeft' || b.slow === 'AltRight' ? ['AltLeft', 'AltRight'] : []),
+      run: list(b.run, aliases(b.run, 'Shift')),
+      slow: list(b.slow, aliases(b.slow, 'Alt')),
       jump: list(b.jump),
       crouch: list(b.crouch),
     };
     this.traversalCodes = new Set(Object.values(this.traversal).flat());
+  }
+
+  setMoveBindings(bindings) {
+    this.moveCodes = new Set(Object.values(bindings).filter(Boolean));
+    for (const code of this.keys) if (!this.moveCodes.has(code)) this.keys.delete(code);
   }
 
   /** Gamepad traversal buttons held this frame (LB run, A jump/rise, B crouch/dive), fed by the shell. */

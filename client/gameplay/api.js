@@ -18,7 +18,7 @@ export const PANELS = Object.freeze([
   { id: 'settings', title: 'Settings', key: 'F10' },
 ]);
 
-/** Rebindable actions → default KeyboardEvent.code. Esc, Enter, Tab and movement are fixed. */
+/** Rebindable actions → default KeyboardEvent.code. Escape, Enter and Tab are fixed. */
 export const DEFAULT_BINDINGS = Object.freeze({
   ready: 'KeyF',
   attack: 'Space',
@@ -73,9 +73,8 @@ export const BINDING_LABELS = Object.freeze({
   modeTalk: 'Activation mode: Talk',
 });
 
-/** Keys that can never be bound to an action (movement, turning, menus, focus, chat). */
+/** Keys reserved for menu dismissal, focus and chat. */
 export const RESERVED_CODES = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Escape', 'Tab', 'Enter', 'NumpadEnter',
 ]);
 
@@ -97,17 +96,17 @@ export function keyLabel(code) {
 }
 
 /** Validate and merge saved bindings over the defaults. Duplicate keys keep the first action. */
-export function normalizeBindings(saved) {
-  const out = { ...DEFAULT_BINDINGS };
+export function normalizeBindings(saved, defaults = DEFAULT_BINDINGS) {
+  const out = { ...defaults };
   if (!saved || typeof saved !== 'object') return out;
   for (const [action, code] of Object.entries(saved)) {
-    if (!(action in DEFAULT_BINDINGS)) continue;
+    if (!Object.hasOwn(defaults, action)) continue;
     if (code === null) { out[action] = null; continue; }
     if (typeof code !== 'string' || !/^[A-Za-z0-9]{2,20}$/.test(code) || RESERVED_CODES.has(code)) continue;
     out[action] = code;
   }
   const seen = new Set();
-  for (const action of Object.keys(DEFAULT_BINDINGS)) {
+  for (const action of Object.keys(defaults)) {
     const c = out[action];
     if (!c) continue;
     if (seen.has(c)) out[action] = null;
@@ -118,7 +117,7 @@ export function normalizeBindings(saved) {
 
 /** Re-bind `action` to `code`, unbinding any other action that used it. */
 export function rebind(bindings, action, code) {
-  if (!(action in DEFAULT_BINDINGS)) throw new Error(`Unknown action ${action}`);
+  if (!Object.hasOwn(bindings, action)) throw new Error(`Unknown action ${action}`);
   if (code && RESERVED_CODES.has(code)) throw new Error(`${keyLabel(code)} is reserved.`);
   const out = { ...bindings };
   for (const a of Object.keys(out)) if (code && out[a] === code) out[a] = null;

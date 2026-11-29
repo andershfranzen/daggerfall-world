@@ -407,15 +407,6 @@ export function install(api) {
     if (screen !== 'game' && S.pending) finishPending('');
   });
 
-  window.addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-    const t = e.target;
-    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable) return;
-    if (document.body.dataset.screen !== 'game' || api.modalOpen) return;
-    e.preventDefault();
-    api.openPanel?.('map');
-  });
-
   if (api.state) syncScene();
 
   api.travelWorld = () => S.worldValue;

@@ -43,7 +43,7 @@ export class Predictor {
     this.snapDistance = snapDistance;
     this.x = 0; this.z = 0;
     this.smoothX = 0; this.smoothZ = 0; // visual offset that decays to zero
-    this.history = []; // {t, x, z}
+    this.history = []; // {t, x, z, y?}
     this.initialized = false;
   }
 
@@ -55,9 +55,12 @@ export class Predictor {
   }
 
   /** Re-express the prediction in another frame (an outdoor crossing): nothing visibly moves. */
-  shift(dx, dz) {
+  shift(dx, dz, dy = 0) {
     this.x += dx; this.z += dz;
-    for (const h of this.history) { h.x += dx; h.z += dz; }
+    for (const h of this.history) {
+      h.x += dx; h.z += dz;
+      if (Number.isFinite(h.y)) h.y += dy;
+    }
   }
 
   /** Advance with the input currently being sent, at the server's speed for this player. */
@@ -78,25 +81,30 @@ export class Predictor {
    * Record a position the caller stepped itself (shared locomotion rule with collision) as this
    * frame's prediction, keeping the visual correction decaying as update() does.
    */
-  advanceTo(x, z, dt, now) {
+  advanceTo(x, z, dt, now, y) {
     this.x = x; this.z = z;
     const decay = Math.exp(-dt * 10);
     this.smoothX *= decay;
     this.smoothZ *= decay;
     if (Math.abs(this.smoothX) < 1e-4) this.smoothX = 0;
     if (Math.abs(this.smoothZ) < 1e-4) this.smoothZ = 0;
-    this.history.push({ t: now, x, z });
+    this.history.push({ t: now, x, z, y });
     while (this.history.length && now - this.history[0].t > this.window) this.history.shift();
   }
 
-  /** Apply an authoritative position for ourselves. */
-  reconcile(sx, sz, now) {
+  /** Apply an authoritative position and return the matched prediction, if still recent. */
+  reconcile(sx, sz, now, sy) {
     if (!this.initialized) return this.reset(sx, sz);
     if (Math.hypot(sx - this.x, sz - this.z) > this.snapDistance) return this.reset(sx, sz);
-    let best = null, bestD = Infinity;
+    let best = null, bestD = Infinity, bestHeightError = Infinity;
     for (const h of this.history) {
       const d = (h.x - sx) ** 2 + (h.z - sz) ** 2;
-      if (d < bestD) { bestD = d; best = h; }
+      const dy = Number.isFinite(sy) && Number.isFinite(h.y) ? Math.abs(h.y - sy) : Infinity;
+      // Height distinguishes stacked floors at the same horizontal position. Vertical
+      // disagreement farther along the stairs must not pull the prediction backwards.
+      if (d < bestD || (d === bestD && dy < bestHeightError)) {
+        bestD = d; bestHeightError = dy; best = h;
+      }
     }
     // With no recent movement (or the best match is the oldest sample, meaning the server is
     // further behind than our window — e.g. clamped at the world edge) correct to the server.
@@ -105,14 +113,16 @@ export class Predictor {
       ox = sx - this.x; oz = sz - this.z;
       if (best) { // treat as converged from here on
         this.history.length = 0;
+        best = null;
       }
     } else {
       ox = sx - best.x; oz = sz - best.z;
     }
-    if (ox * ox + oz * oz < 0.0004) return; // < 2 cm: ignore
+    if (ox * ox + oz * oz < 0.0004) return best; // < 2 cm: ignore
     this.x += ox; this.z += oz;
     this.smoothX -= ox; this.smoothZ -= oz;
     for (const h of this.history) { h.x += ox; h.z += oz; }
+    return best;
   }
 
   get renderX() { return this.x + this.smoothX; }

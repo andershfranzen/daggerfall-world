@@ -73,6 +73,23 @@ test('holding a bound Alt slow key before pressing a movement key still walks', 
   assert.equal(input.axes().forward, 1);
 });
 
+test('released movement keys and explicitly rebound modifier keys are available to actions', () => {
+  const { input } = setup();
+  input.setMoveBindings({ turnRight: 'KeyU' });
+  input.setTraversalBindings({ run: 'ShiftLeft', interact: 'ShiftRight' });
+  const press = code => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { code });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(press('KeyE'), false);
+  assert.equal(press('KeyU'), true);
+  press('ShiftRight');
+  assert.equal(input.traversalHeld().run, false);
+  press('ShiftLeft');
+  assert.equal(input.traversalHeld().run, true);
+});
+
 async function click(canvas, init) {
   canvas.dispatchEvent(ptr('pointerdown', init));
   await tick();

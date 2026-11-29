@@ -507,7 +507,8 @@ export class CollisionWorld {
    * Horizontal sweep. `state.y` is the foot height (updated). Optional body overrides:
    * `state.height` (crouching), `state.step` (climbable rise), and `state.fly` (airborne, swimming,
    * climbing or levitating: the body keeps its height instead of following the ground, and the
-   * whole slab above `step` blocks), and `state.waterWalk` (surface support for Water Walking).
+   * whole slab above `step` blocks), `state.waterWalk` (surface support for Water Walking), and
+   * `state.stopAtDrop` (return `dropFrom` at the first drop larger than one step).
    */
   move(x0, z0, x1, z1, state = {}) {
     if (state.height == null && state.step == null && !state.fly) return this.#move(x0, z0, x1, z1, state);
@@ -530,7 +531,7 @@ export class CollisionWorld {
     const dx = x1 - x0, dz = z1 - z0;
     const dist = Math.hypot(dx, dz);
     let cx = x0, cz = z0;
-    let blocked = false;
+    let blocked = false, dropFrom;
     if (dist > 1e-9) {
       const steps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(dist / (r * 0.5))));
       const sx = dx / steps, sz = dz / steps;
@@ -571,12 +572,16 @@ export class CollisionWorld {
         if (tx === cx && tz === cz) break;
         cx = tx;
         cz = tz;
+        if (state.stopAtDrop && y - ty > this.player.step + TOL) dropFrom = y;
         y = ty;
+        if (dropFrom !== undefined) break;
         pen = npen;
       }
     }
     state.y = y;
-    return { x: cx, z: cz, y, blocked };
+    const result = { x: cx, z: cz, y, blocked };
+    if (dropFrom !== undefined) result.dropFrom = dropFrom;
+    return result;
   }
 
   // ---- line of sight -----------------------------------------------------------------------

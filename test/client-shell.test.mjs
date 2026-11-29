@@ -9,6 +9,7 @@ import {
 } from '../client/gameplay/api.js';
 import { Connection, CLOSE, describeClose, sanitizeRpg, validVerb } from '../client/lib/net.js';
 import { PadReader, PAD, deadZone } from '../client/input.js';
+import { normalizeSettings, setKeyboardBinding } from '../client/gameplay/shell.js';
 
 // ---------------------------------------------------------------- state helpers
 
@@ -95,9 +96,9 @@ test('bindings: defaults, validation, rebinding and reserved keys', () => {
   assert.equal(DEFAULT_BINDINGS.attack, 'Space');
   assert.equal(DEFAULT_BINDINGS.interact, 'KeyG');
   assert.equal(DEFAULT_BINDINGS.people, 'KeyP');
-  const n = normalizeBindings({ ready: 'KeyR', attack: 'KeyW', bogus: 'KeyZ', map: 'KeyR' });
+  const n = normalizeBindings({ ready: 'KeyR', attack: 'KeyE', bogus: 'KeyZ', map: 'KeyR' });
   assert.equal(n.ready, 'KeyR');
-  assert.equal(n.attack, 'Space', 'movement keys cannot be bound');
+  assert.equal(n.attack, 'KeyE', 'default movement keys are available to actions');
   assert.equal(n.map, null, 'a duplicate key is unbound from the later action');
   assert.ok(!('bogus' in n));
   const r = rebind(DEFAULT_BINDINGS, 'map', 'KeyF');
@@ -107,6 +108,21 @@ test('bindings: defaults, validation, rebinding and reserved keys', () => {
   assert.equal(actionForCode(DEFAULT_BINDINGS, 'KeyG'), 'interact');
   assert.equal(keyLabel('KeyG'), 'G');
   assert.equal(keyLabel('Space'), 'Space');
+});
+
+test('keyboard rebinding releases defaults and moves conflicts between groups', () => {
+  const settings = normalizeSettings({});
+  setKeyboardBinding(settings, 'move', 'turnRight', 'KeyU');
+  setKeyboardBinding(settings, 'action', 'interact', 'KeyE');
+  assert.equal(settings.moveBindings.turnRight, 'KeyU');
+  assert.equal(settings.bindings.interact, 'KeyE');
+  assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(settings))), settings);
+  setKeyboardBinding(settings, 'move', 'moveForward', 'KeyE');
+  assert.equal(settings.bindings.interact, null);
+  assert.equal(settings.moveBindings.moveForward, 'KeyE');
+  setKeyboardBinding(settings, 'action', 'interact', 'KeyE');
+  assert.equal(settings.moveBindings.moveForward, null);
+  assert.equal(settings.bindings.interact, 'KeyE');
 });
 
 // ---------------------------------------------------------------- the API object

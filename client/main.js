@@ -12,14 +12,14 @@ import { Predictor, SnapshotBuffer, InputSender, wrapAngle, clamp } from './lib/
 import { indoorFloor, groundFor, offsetGround, layersHeightAt } from './lib/ground.js';
 import { Renderer } from './render/renderer.js';
 import { Avatar, LABEL_HEIGHT } from './render/avatar.js';
-import { Input, PITCH_LIMIT, PadReader, PAD } from './input.js';
+import { Input, PITCH_LIMIT, PadReader, PAD, hasShortcutModifier } from './input.js';
 import {
   createGameplayApi, installFeatures, manifestEntries, actionForCode, pickTarget, targetables,
   interactionFor, readiedOf, statsOf, locationName, DEFAULT_LOCATION,
 } from './gameplay/api.js';
 import { createShell, loadSettings } from './gameplay/shell.js';
 import { arrivalStatus, crossesDoor } from './lib/arrival.js';
-import { canResumeWaterWalk, newBody, stepBody, eyeHeight, LOCO } from './lib/locomotion.js';
+import { canResumeWaterWalk, newBody, stepBody, moveGround, bodyHeight, eyeHeight, LOCO } from './lib/locomotion.js';
 import { movementMods, movementView, modeOfStance, syncSwimBreath } from './gameplay/movement.js';
 import { peerCoverage } from './gameplay/magic/concealment.js';
 import { shouldSkipFallbackAvatar } from './gameplay/actors/peerHybrid.js';
@@ -81,7 +81,7 @@ const S = {
   conn: null, connected: false, joinedAt: 0, autoRetried: false,
   selfId: null, selfName: '',
   predictor: new Predictor(), sender: new InputSender(),
-  yaw: 0, pitch: 0, footY: 0, walked: 0,
+  yaw: 0, pitch: 0, footY: 0, cameraFootY: null, walked: 0,
   // Local body for the shared locomotion rule (client/lib/locomotion.js). locoFootY is the foot height it
   // last wrote: any other value in footY means a reset/transfer placed us, and the body follows it.
   body: newBody(0, 0, 0), locoFootY: null, jumpSeq: 0, crouch: false, serverBody: null, bodyMismatch: 0,
@@ -1607,8 +1607,11 @@ function onRpg(rpg) {
     S.sceneError = null;
   }
   if (carried) {
-    S.predictor.shift(carried.x, carried.z);
+    S.predictor.shift(carried.x, carried.z, carried.y);
+    S.body.x += carried.x;
+    S.body.z += carried.z;
     S.footY += carried.y;
+    S.serverBody = null;
     S.walkingTo = { from: previous, to: api.location, shift: carried };
     S.firstState = true;
     // Nearby players stay on screen across the edge (server/rpg/peers.js): re-express their
@@ -1805,6 +1808,7 @@ function initialFootY(x, z) {
 }
 
 function resetBodyAt(player) {
+  S.cameraFootY = null;
   S.footY = Number.isFinite(player.y) ? player.y : initialFootY(player.x, player.z);
   S.body = newBody(player.x, player.z, S.footY);
   S.body.mode = modeOfStance(player.stance);
@@ -1829,6 +1833,7 @@ function onState(players, location) {
   for (const p of players) {
     seen.add(p.id);
     if (p.id === S.selfId) {
+      let predictedY;
       if (S.travelReset) {
         S.travelReset = false;
         S.predictor.reset(p.x, p.z);
@@ -1836,9 +1841,11 @@ function onState(players, location) {
         resetBodyAt(p);
         S.sender.reset();
       } else {
-        S.predictor.reconcile(p.x, p.z, now);
+        const snapped = Math.hypot(p.x - S.predictor.x, p.z - S.predictor.z) > S.predictor.snapDistance;
+        predictedY = S.predictor.reconcile(p.x, p.z, now, p.y)?.y;
+        if (snapped) resetBodyAt(p);
       }
-      S.serverBody = Number.isFinite(p.y) ? { y: p.y, stance: p.stance ?? null, at: now } : null;
+      S.serverBody = Number.isFinite(p.y) ? { x: p.x, z: p.z, y: p.y, predictedY, stance: p.stance ?? null, at: now } : null;
       continue;
     }
     let r = S.remotes.get(p.id);
@@ -2097,7 +2104,7 @@ function isTextEntry(el) {
 window.addEventListener('keydown', (e) => {
   if (S.screen !== 'game' || e.defaultPrevented || shell?.rebinding || api.journey?.active) return;
   const typing = document.activeElement === ui.chatInput || isTextEntry(document.activeElement);
-  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (typing || hasShortcutModifier(e)) return;
   if (e.key === 'Tab') return; // keyboard focus moves normally
   const onButton = e.target instanceof HTMLButtonElement || e.target?.getAttribute?.('role') === 'tab';
   if (onButton && (e.key === 'Enter' || e.key === ' ')) return;
@@ -2120,7 +2127,7 @@ window.addEventListener('keydown', (e) => {
   const action = actionForCode(b, e.code);
   // Menu pages (built-in and feature-registered) toggle from their keys, even with a menu open.
   const page = action && api.getPanel(action) ? action
-    : api.panels().find((p) => !p.builtin && !(p.id in b) && p.key && p.key === e.code && !actionForCode(b, e.code))?.id; // bound pages follow the bindings only
+    : api.panels().find((p) => !p.builtin && !(p.id in b) && p.key && p.key === e.code && !action && !Object.values(settings.moveBindings).includes(e.code))?.id; // bound pages follow the bindings only
   if (page) {
     e.preventDefault();
     if (!e.repeat) api.togglePanel(page);
@@ -2209,10 +2216,6 @@ function gameFrame(now, dt) {
     S.doorArrival = false;
     updatePlace();
   }
-  if (S.boundFor !== settings.bindings) {
-    input.setTraversalBindings(settings.bindings);
-    S.boundFor = settings.bindings;
-  }
   const look = api.journey?.active ? { yaw: 0, pitch: 0 } : input.look(dt);
   S.yaw = wrapAngle(S.yaw + look.yaw);
   S.pitch = clamp(S.pitch + look.pitch, -PITCH_LIMIT, PITCH_LIMIT);
@@ -2231,31 +2234,50 @@ function gameFrame(now, dt) {
   if (locoWorld) {
     // Shared locomotion rule: the same step the server applies (server/rpg/collision.js stepPlayer).
     const b = S.body;
-    if (S.footY !== S.locoFootY || !Number.isFinite(b.y)) { b.y = S.footY; b.mode = 'ground'; b.vy = 0; b.peak = null; b.climbHold = 0; }
+    const poseReset = S.footY !== S.locoFootY || !Number.isFinite(b.y);
+    if (poseReset) {
+      b.y = S.footY; b.mode = 'ground'; b.vy = 0; b.peak = null; b.climbHold = 0;
+      S.cameraFootY = null;
+    }
+    let mods;
+    try { mods = movementMods(api.state, { baseSpeed: speed }); } catch { mods = movementMods(null, { baseSpeed: speed }); }
+    const wasGrounded = b.mode === 'ground';
+    if (wasGrounded && !poseReset && (b.x !== S.predictor.x || b.z !== S.predictor.z)) {
+      // Reconciliation can move us across one or more treads. Sweep that correction at the
+      // previous foot height so the corrected position and its floor stay in sync.
+      moveGround(locoWorld, b, S.predictor.x, S.predictor.z, bodyHeight(b), mods.waterWalk);
+      S.predictor.shift(b.x - S.predictor.x, b.z - S.predictor.z);
+    }
     b.x = S.predictor.x; b.z = S.predictor.z;
     const held = canMove ? input.traversalHeld() : { run: false, slow: false, jump: false, crouch: false };
     const vertical = b.mode === 'swim' || b.mode === 'levitate';
     const rise = vertical ? (held.jump ? 1 : 0) - (held.crouch ? 1 : 0) : 0;
     if (b.mode !== 'ground' && S.crouch) S.crouch = false;
     const traversal = { run: held.run, slow: held.slow, crouch: S.crouch, rise, jump: S.jumpSeq };
-    let mods;
-    try { mods = movementMods(api.state, { baseSpeed: speed }); } catch { mods = movementMods(null, { baseSpeed: speed }); }
     const events = stepBody(locoWorld, b, { forward, strafe, yaw: S.yaw, ...traversal, jumpSeq: S.jumpSeq }, dt, mods);
     if (b.mode !== 'ground') S.crouch = false;
-    // Vertical reconciliation: adopt the server's height and mode after a sustained disagreement.
+    // Compare the snapshot to the height previously predicted at that position. On stairs
+    // the live camera is already higher or lower by the time the server snapshot arrives.
     const sb = S.serverBody;
-    if (sb && now - sb.at < 1 && Math.abs(sb.y - b.y) > 0.75) S.bodyMismatch += dt; else S.bodyMismatch = 0;
+    const nearSnapshot = sb && now - sb.at < 1
+      && Math.hypot(sb.x - b.x, sb.z - b.z) <= locoWorld.player.radius;
+    if (nearSnapshot && Math.abs(sb.y - (sb.predictedY ?? b.y)) > 0.75) S.bodyMismatch += dt; else S.bodyMismatch = 0;
     if (S.bodyMismatch > 0.4) {
       const was = b.mode, peak = b.peak;
-      b.y = sb.y; b.mode = modeOfStance(sb.stance); b.vy = 0; b.peak = b.mode === 'air' ? b.y : null; S.bodyMismatch = 0;
+      b.x = sb.x; b.z = sb.z; b.y = sb.y;
+      b.mode = modeOfStance(sb.stance); b.vy = 0; b.peak = b.mode === 'air' ? b.y : null; S.bodyMismatch = 0;
+      S.predictor.reset(b.x, b.z);
       // The server landed us first: still report the landing (sounds, view) with the predicted drop.
       if (was === 'air' && b.mode === 'ground') events.push({ kind: 'land', fall: Math.max(0, (peak ?? b.y) - b.y), damage: null, reconciled: true });
     }
-    S.predictor.advanceTo(b.x, b.z, dt, now);
+    S.predictor.advanceTo(b.x, b.z, dt, now, b.y);
     S.walked += Math.hypot(b.x - px0, b.z - pz0);
     S.footY = S.locoFootY = b.y;
     eye = EYE_HEIGHT - LOCO.eye + eyeHeight(b);
     grounded = b.mode === 'ground';
+    S.cameraFootY = grounded && wasGrounded && S.cameraFootY !== null
+      && Math.abs(S.cameraFootY - b.y) <= locoWorld.player.step
+      ? settle(S.cameraFootY, b.y, dt) : b.y;
     api.movement = movementView(b, locoWorld, mods);
     for (const ev of events) if (ev.kind !== 'exert') api.emit('movement', ev);
     if (S.connected) {
@@ -2284,6 +2306,9 @@ function gameFrame(now, dt) {
 
   const x = S.predictor.renderX, z = S.predictor.renderZ;
   if (!locoWorld) {
+    S.body.x = S.predictor.x;
+    S.body.z = S.predictor.z;
+    S.cameraFootY = null;
     const groundY = S.town?.kind === 'dungeon'
       ? api.groundAt?.(x, z, S.footY) : S.ground?.heightAt(x, z, S.footY);
     // Without a local world (still building, seam overlap) the server's height wins while it reports the body
@@ -2295,7 +2320,13 @@ function gameFrame(now, dt) {
   }
   const moving = forward !== 0 || strafe !== 0;
   const bob = moving && grounded ? Math.sin(S.walked * 4.2) * 0.035 : 0;
-  let camera = { x, y: S.footY + eye + bob, z, yaw: S.yaw, pitch: S.pitch };
+  let camera = { x, y: (S.cameraFootY ?? S.footY) + eye + bob, z, yaw: S.yaw, pitch: S.pitch };
+  if (locoWorld) {
+    const px = S.predictor.x, py = S.footY + eye, pz = S.predictor.z;
+    if (!locoWorld.segmentClear(px, py, pz, camera.x, camera.y, camera.z)) {
+      camera = { ...camera, x: px, y: py, z: pz };
+    }
+  }
   // api.viewTransforms: features may move the eye (mount: rider's height; travel journey: the
   // raised view over the traveller). Each gets the camera and returns a replacement or nothing.
   for (const fn of api.viewTransforms ?? []) {
