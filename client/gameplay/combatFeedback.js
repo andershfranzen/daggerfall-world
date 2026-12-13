@@ -1,7 +1,7 @@
 // Combat feedback on the HUD layer. Every amount comes from the server's combat events (server/rpg/combat.js):
-//   hit {playerId, entityId, damage, hp, maxHp, source, backstab?}, miss {playerId, entityId},
+//   hit {playerId, entityId, damage, hp, maxHp, source, backstab?}, miss {playerId, entityId, defense?},
 //   ineffective (private) {entityId}, monsterAttack {entityId, targetId, hit, damage, ranged?, absorbed?},
-//   hurt (private) {damage, cause}, heal (private) {amount}.
+//   hurt (private) {damage, cause}, heal (private) {amount}, absorbed (private) {entityId?}.
 // Only the viewer's own fight shows: other players' hits and misses are never drawn.
 // Draws: numbers over the struck monster, a crosshair hit/kill marker, a plate for the monster you fight,
 // the side a blow came from, and a drain on the health bar. The sprite flash stays in actors.js and the
@@ -32,29 +32,39 @@ export function popupFor(ev, selfId) {
   if (!ev || selfId == null) return null;
   const self = String(selfId);
   const mine = ev.playerId != null && String(ev.playerId) === self;
-  const amount = Math.trunc(Number(ev.damage));
+  const amount = Number.isFinite(ev.damage) ? Math.trunc(ev.damage) : 0;
+  const defending = ev.pvp && ev.targetPlayerId != null && String(ev.targetPlayerId) === self;
+  const defense = ev.defense === 'block' || ev.defense === 'parry' ? ev.defense : null;
+  const guard = (at) => ({ at, text: defense === 'block' ? 'Blocked' : 'Parried', cls: defense });
   switch (ev.kind) {
     case 'hit': {
-      if (!mine || !(amount > 0)) return null;
-      const kill = Number(ev.hp) <= 0;
+      // PvP also sends private hurt to the victim. Only the attacker uses the
+      // public amount, while full absorption has no corresponding hurt.
+      if (ev.absorbed && !amount && (mine || defending)) return { at: mine ? ev.entityId : null, text: 'Absorbed', cls: 'absorbed' };
+      if (!mine || !(amount > 0) || ev.entityId == null) return null;
+      const kill = Number.isFinite(ev.hp) && ev.hp <= 0;
       const cls = kill ? 'kill' : ev.backstab ? 'backstab' : ev.source === 'magic' ? 'magic' : 'hit';
       const label = kill ? 'Slain' : ev.backstab ? 'Backstab' : null;
       return { at: ev.entityId, text: String(amount), cls, label, scale: weightOf(amount, ev.maxHp), mark: kill ? 'kill' : 'hit' };
     }
     case 'miss':
+      if (defense && (mine || defending)) return guard(mine ? ev.entityId : null);
       return mine ? { at: ev.entityId, text: 'Miss', cls: 'miss' } : null;
+    case 'absorbed':
+      return { at: ev.entityId ?? null, text: 'Absorbed', cls: 'absorbed' };
     case 'ineffective':
       return { at: ev.entityId, text: 'No effect', cls: 'noeffect' };
     case 'monsterAttack':
-      if (String(ev.targetId) !== self) return null;
+      if (String(ev.targetId) !== self || ev.negated) return null;
+      if (!amount && defense) return guard(null);
       if (ev.absorbed) return { at: null, text: 'Absorbed', cls: 'absorbed', from: ev.entityId };
       return ev.hit && amount > 0
         ? { at: null, text: `-${amount}`, cls: 'hurt', from: ev.entityId }
-        : { at: null, text: ev.ranged ? 'Missed you' : 'Dodged', cls: 'evade', from: ev.entityId };
+        : { at: null, text: 'Missed you', cls: 'evade', from: ev.entityId };
     case 'hurt':
       return amount > 0 ? { at: null, text: `-${amount}`, cls: 'hurt', label: CAUSES[ev.cause] ?? null } : null;
     case 'heal': {
-      const n = Math.trunc(Number(ev.amount));
+      const n = Number.isFinite(ev.amount) ? Math.trunc(ev.amount) : 0;
       return n > 0 ? { at: null, text: `+${n}`, cls: 'heal' } : null;
     }
     default:
@@ -64,12 +74,12 @@ export function popupFor(ev, selfId) {
 
 /** Pure: the monster plate's next state after an event, or the same object when it does not change. */
 export function plateFor(plate, ev, selfId) {
-  if (!ev || selfId == null) return plate;
+  if (!ev || selfId == null || ev.pvp) return plate;
   const self = String(selfId);
   const mine = ev.playerId != null && String(ev.playerId) === self;
   const fighting = (ev.kind === 'hit' || ev.kind === 'miss') && mine && ev.entityId != null
     || ev.kind === 'ineffective' && ev.entityId != null
-    || ev.kind === 'monsterAttack' && String(ev.targetId) === self;
+    || ev.kind === 'monsterAttack' && ev.entityId != null && !ev.negated && String(ev.targetId) === self;
   // Your own blow picks the plate; a monster biting you takes it only while no other fight holds it.
   const claims = fighting && (ev.kind !== 'monsterAttack' || !plate || plate.slain);
   if (claims && ev.entityId !== plate?.id) plate = { id: ev.entityId, hp: null, maxHp: null };
@@ -80,7 +90,7 @@ export function plateFor(plate, ev, selfId) {
     const before = Number(ev.damage) > 0 ? Math.min(maxHp ?? Infinity, ev.hp + Number(ev.damage)) : null; // for the drain
     return { ...plate, hp: Math.max(0, ev.hp), maxHp, before, slain: ev.hp <= 0 };
   }
-  if (ev.kind === 'death') return { ...plate, hp: 0, slain: true };
+  if (ev.kind === 'death') return { ...plate, hp: 0, slain: true, name: ev.name ?? plate.name };
   return fighting ? { ...plate } : plate;
 }
 
@@ -119,34 +129,84 @@ export function install(api) {
 
   const clock = () => performance.now() / 1000;
   const restart = (node, cls) => { node.className = node.className.replace(/\s*cf-go-\S+/g, ''); void node.offsetWidth; node.classList.add(cls); };
-  const entityOf = (id) => asList(api.state?.entities).find((it) => it?.id === id) ?? null;
+  const entityOf = (id) => String(id).startsWith('player:')
+    ? api.peer?.(String(id).slice(7))
+    : asList(api.state?.entities).find((it) => it?.id === id) ?? null;
 
   // ------------------------------------------------------------ floating numbers
-  const active = []; // {el, x, y, z, born}; y null for the viewer's own damage
+  const active = [];
   const drop = (i) => active.splice(i, 1)[0].el.remove();
 
-  function float(p) {
-    let pos = null;
-    if (p.at != null) {
-      const e = entityOf(p.at);
-      if (!e || !Number.isFinite(e.x) || !Number.isFinite(e.z)) return;
-      const foot = Number.isFinite(e.y) ? e.y : (api.camera?.y ?? EYE_HEIGHT) - EYE_HEIGHT;
-      // A small sideways jitter keeps rapid hits on one monster from stacking into a single number.
-      pos = { x: e.x + (Math.random() - 0.5) * 0.35, y: foot + ANCHOR_HEIGHT, z: e.z };
+  function expire(now) {
+    // Network events can arrive between widely spaced render frames.
+    while (active.length && now - active[0].born >= LIFE_S) drop(0);
+    if (plate && now - plateSeen >= (plate.slain ? PLATE_SLAIN_S : PLATE_IDLE_S)) {
+      plate = null;
+      plateEl.hidden = true;
     }
+  }
+
+  function float(p) {
+    const self = p.at == null;
     if (active.length >= MAX_ACTIVE) drop(0);
-    const n = el(`cf-pop cf-${p.cls}${pos ? '' : ' cf-self'}`, layer);
+    const anchor = el('cf-anchor', layer);
+    const n = el(`cf-pop cf-${p.cls}${self ? ' cf-self' : ''}`, anchor);
     n.textContent = p.text;
     if (p.label) n.dataset.label = p.label;
     if (p.scale) n.style.setProperty('--cf-scale', p.scale);
-    let dx = 0;
-    if (!pos) {
-      // The viewer's own numbers lean toward the side the blow came from.
-      const b = p.from != null ? bearingFrom(api.camera, entityOf(p.from)?.x, entityOf(p.from)?.z) : null;
-      dx = b == null ? 0 : Math.sin(b) * Math.min(160, layer.clientWidth * 0.14);
-      n.style.transform = `translate(calc(-50% + ${dx.toFixed(0)}px), 0)`;
-    } else n.hidden = true; // placed on the next frame
-    active.push({ el: n, ...(pos ?? { x: 0, y: null, z: 0 }), born: clock() });
+    active.push({ el: anchor, at: p.at ?? p.from, self, hurt: p.cls === 'hurt', born: clock() });
+    layout(api.renderer);
+  }
+
+  // Fit each popup in the nearest open gap. Reserve room for the peak of
+  // cf-rise (115%) and shadows, including the width of any caption.
+  function nearestGap(row, desired, half, w) {
+    let edge = 0, best = null;
+    for (let i = 0; i <= row.length; i++) {
+      const right = row[i]?.left ?? w;
+      if (right - edge >= 2 * half) {
+        const x = Math.max(edge + half, Math.min(right - half, desired));
+        if (best == null || Math.abs(x - desired) < Math.abs(best - desired)) best = x;
+      }
+      edge = row[i]?.right;
+    }
+    return best;
+  }
+
+  function layout(renderer) {
+    const w = layer.clientWidth, h = layer.clientHeight;
+    if (!w || !h) return;
+    const incoming = [], outgoing = [];
+    // Read sizes together before writing transforms, including after a resize.
+    for (const a of active) a.half = Math.min(Math.floor(w / 2), Math.ceil((a.el.offsetWidth || 80) * 0.575) + 6);
+    // Newest first so a crowded or narrow screen always shows the latest
+    // outcome. Earlier numbers slide aside, never on top of a caption.
+    for (let i = active.length - 1; i >= 0; i--) {
+      const a = active[i];
+      if (a.at != null && !a.pos && a.bearing == null) {
+        // Retry until the first snapshot arrives, then pin the impact in
+        // world space even if the actor moves or leaves the scene.
+        const e = entityOf(a.at);
+        if (e && Number.isFinite(e.x) && Number.isFinite(e.z)) {
+          a.bearing = bearingFrom(api.camera, e.x, e.z);
+          if (!a.self) {
+            const foot = Number.isFinite(e.y) ? e.y : (api.camera?.y ?? EYE_HEIGHT) - EYE_HEIGHT;
+            a.pos = [e.x, foot + ANCHOR_HEIGHT, e.z];
+          } else if (a.hurt && a.bearing != null) side(a.bearing);
+        }
+      }
+      const s = a.pos && renderer?.project?.(...a.pos);
+      const desired = Math.round(s?.x ?? w * (0.5 + Math.sin(a.bearing ?? 0) * 0.14));
+      const row = a.self ? incoming : outgoing;
+      const half = a.half;
+      const x = nearestGap(row, desired, half, w);
+      a.el.style.visibility = x == null ? 'hidden' : '';
+      if (x == null) continue;
+      row.push({ left: x - half, right: x + half });
+      row.sort((a, b) => a.left - b.left);
+      const y = a.self ? h * 0.69 : Math.max(Math.min(h * 0.4, 145), Math.min(s?.y ?? h * 0.43, h * 0.47));
+      a.el.style.transform = `translate(${x}px, ${Math.round(y)}px) translate(-50%, -50%)`;
+    }
   }
 
   // ------------------------------------------------------------ being hurt: vignette, side marker, health bar
@@ -156,10 +216,7 @@ export function install(api) {
     const [from, ms] = { heal: [0.5, 600], kill: [0.9, 420] }[kind] ?? [0.75, 480];
     vignette.animate?.([{ opacity: from }, { opacity: 0 }], { duration: ms, easing: 'ease-out' });
   }
-  function side(fromId) {
-    const e = entityOf(fromId);
-    const b = e ? bearingFrom(api.camera, e.x, e.z) : null;
-    if (b == null) return;
+  function side(b) {
     const s = sides[nextSide++ % sides.length];
     s.style.rotate = `${b.toFixed(3)}rad`;
     restart(s, 'cf-go-side');
@@ -200,7 +257,9 @@ export function install(api) {
   function drawPlate() {
     if (!plate) { plateEl.hidden = true; return; }
     const e = entityOf(plate.id);
-    if (!e && !plate.slain) { plate = null; plateEl.hidden = true; return; }
+    // A hit can precede the monster's first snapshot. Keep the event's
+    // health and timeout while waiting for the name and position.
+    if (!e && !plate.slain) { plateEl.hidden = true; return; }
     if (e?.kind && e.kind !== 'monster') { plate = null; plateEl.hidden = true; return; } // monsters only, never players
     const hp = plate.hp ?? (Number.isFinite(e?.hp) ? e.hp : null);
     const max = plate.maxHp ?? (Number.isFinite(e?.maxHp) ? e.maxHp : null);
@@ -222,7 +281,25 @@ export function install(api) {
     plateEl.hidden = false;
   }
 
+  function reset() {
+    while (active.length) drop(0);
+    plate = plateShownPct = lastHealth = null;
+    plateEl.hidden = true;
+    vignette.getAnimations?.().forEach((a) => a.cancel());
+    for (const n of [mark, ...sides, plateEl]) n.className = n.className.replace(/\s*cf-go-\S+/g, '');
+    healthRow()?.querySelector('.cf-vital-ghost')?.remove();
+  }
+  for (const event of ['location', 'disconnect', 'characterChange']) api.on(event, reset);
+  api.on('screen', (screen) => { if (screen !== 'game') reset(); });
+  api.on('connection', (state) => { if (state !== 'online') reset(); });
+
+  api.on('state', () => {
+    expire(clock());
+    if (plate && plateEl.hidden) drawPlate();
+  });
+
   api.on('event', (ev) => {
+    expire(clock());
     const prev = plate;
     plate = plateFor(plate, ev, api.selfId);
     if (plate !== prev) {
@@ -234,31 +311,14 @@ export function install(api) {
     if (!p) return;
     float(p);
     if (p.mark) restart(mark, `cf-go-${p.mark}`);
-    if (p.cls === 'hurt' || p.cls === 'absorbed') flash(p.cls);
+    if (p.at == null && (p.cls === 'hurt' || p.cls === 'absorbed')) flash(p.cls);
     if (p.cls === 'heal' || p.cls === 'kill') flash(p.cls);
-    if (p.from != null && p.cls !== 'evade') side(p.from);
     if (p.cls === 'hurt' || p.cls === 'heal') watchHealth();
   });
 
   api.on('frame', (f) => {
-    const now = clock();
-    for (let i = active.length - 1; i >= 0; i--) {
-      if (now - active[i].born > LIFE_S) drop(i);
-    }
-    const renderer = f?.renderer ?? api.renderer;
-    for (const a of active) {
-      if (a.y === null) continue;
-      let s = renderer?.project?.(a.x, a.y, a.z);
-      if (!s && renderer?.project) {
-        // Too close or behind to project (a rat at your feet): still yours, so float it near the crosshair on its side.
-        const b = bearingFrom(api.camera, a.x, a.z) ?? 0;
-        s = { x: layer.clientWidth * (0.5 + 0.22 * Math.sin(b)), y: layer.clientHeight * 0.62 };
-      }
-      if (a.el.hidden !== !s) a.el.hidden = !s;
-      // A rat at your feet projects below the view: keep its number on screen.
-      if (s) a.el.style.transform = `translate(${s.x.toFixed(1)}px, ${Math.min(s.y, layer.clientHeight * 0.8).toFixed(1)}px) translate(-50%, -100%)`;
-    }
-    if (plate && now - plateSeen > (plate.slain ? PLATE_SLAIN_S : PLATE_IDLE_S)) { plate = null; plateEl.hidden = true; }
+    expire(clock());
+    if (active.length) layout(f?.renderer ?? api.renderer);
     watchHealth();
   });
 }

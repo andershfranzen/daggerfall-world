@@ -99,7 +99,7 @@ const clampStat = (v) => Math.max(1, Math.min(100, Number.isFinite(v) ? v : 50))
  * CalculateSuccessfulHit. `attacker` and `target` are combat views:
  * { agility, luck, criticalStrike, dodging, armor:[7], monster:boolean }.
  */
-export function successfulHit(attacker, target, chanceToHitMod, bodyPart, random) {
+export function hitOutcome(attacker, target, chanceToHitMod, bodyPart, random) {
   let chance = chanceToHitMod;
   chance += target.armor[bodyPart] ?? 100;
   chance += Math.trunc((attacker.luck - target.luck) / 10) + Math.trunc((attacker.agility - target.agility) / 10);
@@ -111,8 +111,17 @@ export function successfulHit(attacker, target, chanceToHitMod, bodyPart, random
   chance += attacker.chanceToHit ?? 0; // attacker.ChanceToHitModifier
   if (target.monster) chance += 40;
   chance -= 50;
-  chance = Math.max(3, Math.min(97, chance));
-  return dice100(chance, random);
+  // Reuse the same d100 to explain a miss. Only credit a shield when removing
+  // its contribution on this body part would have turned that roll into a hit.
+  const roll = rollRange(1, 100, random);
+  const clamp = (n) => Math.max(3, Math.min(97, n));
+  if (roll <= clamp(chance)) return 'hit';
+  const shield = target.shield?.[bodyPart] ?? 0;
+  return shield > 0 && roll <= clamp(chance + shield) ? 'block' : 'miss';
+}
+
+export function successfulHit(...args) {
+  return hitOutcome(...args) === 'hit';
 }
 
 export const struckBodyPart = (random) => BODY_PARTS[Math.floor(random() * BODY_PARTS.length)];
@@ -137,8 +146,9 @@ export function playerAttack({ player, weapon, swing, monster, monsterView, faci
   toHit += backstab;
   if (weapon) toHit += weapon.materialMod * 10;
   const part = struckBodyPart(random);
-  if (!successfulHit(player.view, monsterView, toHit, part, random)) {
-    return { damage: 0, hit: false, skill, backstabbing: backstab > 0 };
+  const outcome = hitOutcome(player.view, monsterView, toHit, part, random);
+  if (outcome !== 'hit') {
+    return { damage: 0, hit: false, skill, backstabbing: backstab > 0, blocked: outcome === 'block' };
   }
   let damage;
   if (weapon) {
@@ -174,12 +184,16 @@ export function monsterAttack({ monster, monsterView, playerView, reflexes, rand
   const reflexesChance = 50 - 10 * (reflexes - 2);
   let damage = 0;
   let hits = 0;
+  let blocked = false;
   for (const [min, max] of monster.attacks) {
-    if (min > 0 && 1 + Math.floor(random() * 100) - 1 < reflexesChance && successfulHit(monsterView, playerView, toHit, part, random)) {
+    if (!(min > 0 && Math.floor(random() * 100) < reflexesChance)) continue;
+    const outcome = hitOutcome(monsterView, playerView, toHit, part, random);
+    if (outcome === 'block') blocked = true;
+    if (outcome === 'hit') {
       const d = rollRange(min, max, random);
       if (d > 0) hits++;
       damage += d;
     }
   }
-  return { damage, hits, part };
+  return { damage, hits, part, blocked: !hits && blocked };
 }

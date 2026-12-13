@@ -113,6 +113,23 @@ test('live PostgreSQL 17 end-to-end: game store, buffered commits, accounts + LI
     const worldRows = await pgGame.loadWorld('pg-test:');
     assert.deepEqual(worldRows, [['pg-test:shop:1', { purse: 1200 }]]);
 
+    // Mix a position-only update and a full row. Exercise array escaping,
+    // duplicate keys, a second chunk and deletes in the same transaction.
+    const other = await pgGame.createForAccount('pg-batch', 'Batch', 'Batch');
+    accChar.x = 101.25;
+    other.rpg = { text: 'a "quoted" string, {braces}' };
+    const bulk = Array.from({ length: 130 }, (_, i) => ['bulk:' + i, { i }]);
+    buffered.saveCharacters([accChar, other], [...bulk, ['bulk:0', null], ['bulk:1', { i: 999 }]]);
+    await buffered.flush();
+    assert.equal(buffered.stats().positionWrites, 1);
+    const moved = await pgGame.findByAccount('pg-acc-1');
+    assert.equal(moved.x, accChar.x);
+    assert.deepEqual(moved.rpg, accChar.rpg);
+    assert.deepEqual((await pgGame.findByAccount('pg-batch')).rpg, other.rpg);
+    const stored = await pgGame.loadWorld('bulk:');
+    assert.equal(stored.length, 129);
+    assert.deepEqual(stored[0], ['bulk:1', { i: 999 }]);
+
     // 2. Accounts store + real LISTEN/NOTIFY moderation fan-out.
     const pgAccounts = await openPostgresAccountStore({ pool, applySchema: false });
     const receivedMod = [];
@@ -159,6 +176,8 @@ test('live PostgreSQL 17 end-to-end: game store, buffered commits, accounts + LI
     const sqliteAccPath = join(tmp, 'accounts.db');
     const sg = openStore(sqliteGamePath);
     const migRow = sg.createForAccount('mig-acc-99', 'Barenziah', 'Barenziah');
+    sg.createCharacterSlot('mig-acc-99', 'Barenziah', { slot: 2, name: 'Synda', draft: true });
+    sg.selectCharacter('mig-acc-99', migRow.id);
     migRow.rpg = { gold: 999, migrated: true };
     sg.saveCharacters([migRow], [['mig:world:1', { ok: true }]]);
     openSqliteChatLog(sg.db).record({ channel: 'shout', location: 'town:Daggerfall', senderPlayerId: migRow.id, senderAccountId: 'mig-acc-99', senderName: 'Barenziah', body: 'Kept across the migration' });
@@ -174,6 +193,8 @@ test('live PostgreSQL 17 end-to-end: game store, buffered commits, accounts + LI
     const migrated = await pgGame.findByAccount('mig-acc-99');
     assert.equal(migrated.name, 'Barenziah');
     assert.equal(migrated.rpg.gold, 999);
+    const roster = await pgGame.listByAccount('mig-acc-99');
+    assert.deepEqual(roster.map(p => [p.slot, p.displayName, p.draft]), [[1, 'Barenziah', false], [2, 'Synda', true]]);
     // Without these, migrated players lose their recovery codes and moderators lose the chat history.
     assert.equal((await pool.query("SELECT recovery_hash FROM accounts WHERE username_key = 'migrated'")).rows[0]?.recovery_hash, 'recovery-hash-1');
     assert.deepEqual((await pool.query("SELECT body FROM chat_messages WHERE body = 'Kept across the migration'")).rows.length, 1, 'chat log migrated once, also on a repeat run');

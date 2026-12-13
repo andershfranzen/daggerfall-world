@@ -753,10 +753,20 @@ describe('Rollout & Operational Pilot E2E (Full Wired Runtime)', () => {
         assert.equal((await A.client.act('party.locationShare', { mode: 'exact' })).ok, true);
         assert.equal((await A.client.act('party.ping', { x: 5, z: -3, label: 'Meet at gate' })).ok, true);
 
+        // Data-less fixtures spawn roaming monsters near the origin. Start
+        // the travel check from a quiet spot on the open plane.
+        if (!ARENA2_DIR) {
+          for (const p of [pAOnline, pB]) {
+            p.x = -64;
+            p.z = -64;
+            assert.equal(h.services.enemiesNearby(p), null);
+          }
+        }
         // Group Travel ready check to Daggerfall City.
         const destTown = 'town:Daggerfall/Daggerfall';
         assert.equal((await A.client.act('party.travelPropose', { to: destTown })).ok, true);
-        assert.equal((await B.client.act('party.travelRespond', { response: 'ready' })).ok, true);
+        const travelResult = await B.client.act('party.travelRespond', { response: 'ready' });
+        assert.equal(travelResult.ok, true, travelResult.error);
         assert.equal(pAOnline.rpg.location, destTown, 'A relocated via atomic Group Travel');
         assert.equal(pB.rpg.location, destTown, 'B relocated via atomic Group Travel');
 

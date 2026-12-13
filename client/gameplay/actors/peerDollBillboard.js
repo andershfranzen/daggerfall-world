@@ -512,11 +512,13 @@ export class PeerDollLibrary {
     this.failed = new Set();
     this.generation = 0;
     this.onReady = null;
+    this.onEvict = null;
   }
 
   /** Point at a new local ARENA2 FileList / iterable / Map. Drops all cached billboards. */
   setFiles(files) {
     this.generation++;
+    for (const entry of this.entries.values()) this.onEvict?.(entry);
     this.entries.clear();
     this.pending.clear();
     this.failed.clear();
@@ -580,7 +582,7 @@ export class PeerDollLibrary {
         const palette = await this.#ensurePalette(gen, art);
         if (gen !== this.generation) return null;
         if (!palette && !this.#buildDollFn) {
-          this.failed.add(sig);
+          this.#rememberFailure(sig);
           return null;
         }
         const entry = await buildPeerDollEntry(peer, {
@@ -592,14 +594,14 @@ export class PeerDollLibrary {
         });
         if (gen !== this.generation) return null;
         if (!entry) {
-          this.failed.add(sig);
+          this.#rememberFailure(sig);
           return null;
         }
         this.#store(sig, entry);
         this.onReady?.(sig, entry);
         return entry;
       } catch {
-        if (gen === this.generation) this.failed.add(sig);
+        if (gen === this.generation) this.#rememberFailure(sig);
         return null;
       } finally {
         if (gen === this.generation && this.pending.get(sig) === task) {
@@ -626,12 +628,18 @@ export class PeerDollLibrary {
     return this.paletteLoad;
   }
 
+  #rememberFailure(sig) {
+    this.failed.add(sig);
+    if (this.failed.size > this.maxEntries) this.failed.delete(this.failed.values().next().value);
+  }
+
   #store(sig, entry) {
     if (this.entries.has(sig)) {
       this.entries.delete(sig);
     } else {
       while (this.entries.size >= this.maxEntries) {
         const oldest = this.entries.keys().next().value;
+        this.onEvict?.(this.entries.get(oldest));
         this.entries.delete(oldest);
         this.#evictions++;
       }
@@ -641,6 +649,7 @@ export class PeerDollLibrary {
 
   dispose() {
     this.generation++;
+    for (const entry of this.entries.values()) this.onEvict?.(entry);
     this.entries.clear();
     this.pending.clear();
     this.failed.clear();
@@ -649,6 +658,7 @@ export class PeerDollLibrary {
     this.palette = null;
     this.paletteLoad = null;
     this.onReady = null;
+    this.onEvict = null;
   }
 
   stats() {

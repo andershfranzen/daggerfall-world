@@ -39,7 +39,7 @@ const COOLDOWN_MS = 800;
 
 export function install(ctx, options = {}) {
   const registry = createPortalRegistry({ reach: options.reach ?? DEFAULT_REACH });
-  const source = options.source ?? (ctx.dataPath ? createWorldSource(ctx.dataPath, ctx.services?.worldData?.ready) : null);
+  const source = options.source ?? (ctx.dataPath ? createWorldSource(ctx.dataPath, ctx.services?.worldData?.ready, ctx.services?.geometry) : null);
   const log = ctx.log ?? console;
   const surveyed = new Map(); // town id -> 'pending' | 'ready' | Error
   const sites = new Map(); // instance location -> encounter sites (combat's encounterSites contract)

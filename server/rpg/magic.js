@@ -686,7 +686,7 @@ export function install(ctx, options = {}) {
       b.status?.startsWith('spell') || b.status?.startsWith('resist');
     if (tpl.chance && !deferredChance && !cast.item && !(rng() * 100 < chance)) return { ...res, outcome: t.self ? 'failed' : 'saved' };
     const defence = hostile ? targetDefence(t) : null;
-    const save = () => savingThrow({ element: spell.element, paralysis: b.status === 'paralyzed', target: defence, rng });
+    const save = () => cast.questAssignment ? 100 : savingThrow({ element: spell.element, paralysis: b.status === 'paralyzed', target: defence, rng });
     const durationSave = hostile && !tpl.magnitude && b.kind !== 'banish' ? save() : 100;
     if (durationSave === 0) return { ...res, outcome: 'saved' };
     const magnitude = () => {
@@ -1451,7 +1451,7 @@ export function install(ctx, options = {}) {
     }
     if (m.selected === id) m.selected = null;
     ctx.dirty?.(p);
-  });
+  }, { tracked: true });
 
   ctx.onAction('magic.select', (p, args = {}) => {
     const m = magicOf(p);
@@ -1459,7 +1459,7 @@ export function install(ctx, options = {}) {
     const spell = knownSpell(p, String(args.spellId ?? ''));
     m.selected = spell.id;
     ctx.dirty?.(p);
-  });
+  }, { tracked: true });
 
   ctx.onAction('magic.cast', (p, args = {}) => { cast(p, args); });
   ctx.onAction('magic.castFree', (p, args = {}) => { castFree(p, args); });
@@ -1644,6 +1644,18 @@ export function install(ctx, options = {}) {
     return { ...result, spell: publicSpell(spell) };
   }
 
+  // QuestResourceBehaviour.CastSpellQueue assigns the bundle directly, bypassing saves.
+  // This is a script effect, so it has no mana, aim, missile, area or AI casting checks.
+  services.assignQuestSpell = (foe, index) => {
+    const spell = enemySpell(index);
+    if (!spell || !foe?._quest?.foe || !alive(foe)) return null;
+    const target = { ...asEntityTarget(foe), self: true };
+    const start = bodyPosition(target, foe.location);
+    const cast = { caster: foe, spell, cost: 0, enemy: true, free: true, questAssignment: true,
+      location: foe.location, start, level: Math.max(1, foe.level || 1), yaw: foe.yaw ?? 0,
+      bundleId: randomUUID(), args: {}, choices: [] };
+    return finishCast(cast, [target], start, false);
+  };
   services.enemyCast = (caster, index, target, opts) => hostileCast(caster, index, target, opts);
   services.drainMonsterFatigue = (target, amount) => applyPool(null, asEntityTarget(target), 'fatigue', -amount);
   services.objectCast = (caster, index, target, opts) => hostileCast(caster, index, target, { ...opts, object: true, free: true });

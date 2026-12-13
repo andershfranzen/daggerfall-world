@@ -1,5 +1,7 @@
 # Daggerfall World — Single-Process Server Capacity & Hot-Path Audit
 
+> Historical report. See the [December measurements](performance-validation.md) for the revised profiler, current snapshot algorithm and worker pool.
+
 **Date:** 2026-11-25  
 **Branch:** `t3/server-perf-audit`  
 **Profiler:** [`tools/profile-server-capacity.mjs`](../tools/profile-server-capacity.mjs)  

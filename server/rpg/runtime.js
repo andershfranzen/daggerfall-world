@@ -8,6 +8,9 @@
 //   - private `{type:'rpg'}` snapshots are diffed per client and only sent when their content changes.
 import { performance } from 'node:perf_hooks';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { sheetEncoder, snapshotEncoder } from '../scale/snapshot-json.js';
+import { visibilityFrame } from '../scale/visibility.js';
+import { peerSlot } from '../../client/lib/snapshot-wire.js';
 import { projectPeerFigure } from './peerAppearance.js';
 
 export const DEFAULT_LOCATION = 'town:Daggerfall/Gothway Garden';
@@ -114,6 +117,7 @@ function normalizeFeature(entry, i) {
  * @param {Array} [opts.features]             installers: functions or `{name?, install}` / module namespaces
  * @param {(players: object[]) => void} opts.save  persists players atomically; throws on failure
  * @param {(player: object, msg: object) => void} opts.send
+ * @param {(player: object, data: string) => boolean|void} [opts.sendSnapshot]  optional JSON transport
  * @param {() => number} [opts.now]           monotonic ms
  * @param {string|null} [opts.dataPath]       operator-provided ARENA2 directory (never served)
  * @param {string} [opts.defaultLocation]
@@ -138,14 +142,44 @@ export function createRpgRuntime(opts) {
   if (!(players instanceof Map)) throw new TypeError('players must be a Map');
   if (typeof save !== 'function' || typeof send !== 'function') throw new TypeError('save and send are required');
 
-  const entities = new Map();
+  // Most actions never change entity membership. Preserve insertion order on
+  // rollback by copying the map only on its first structural edit.
+  class EntityMap extends Map {
+    rememberOrder() {
+      if (txn?.entitySnaps && !txn.entityOrder) txn.entityOrder = [...this];
+    }
+    set(id, value) {
+      if (this.get(id) !== value || !this.has(id)) this.rememberOrder();
+      return super.set(id, value);
+    }
+    delete(id) {
+      if (this.has(id)) this.rememberOrder();
+      return super.delete(id);
+    }
+    clear() {
+      if (this.size) this.rememberOrder();
+      super.clear();
+    }
+  }
+  const entities = new EntityMap();
   const pendingWorld = new Map(); // world-state rows changed outside actions, saved periodically
   const joinHandlers = [];
   const leaveHandlers = [];
   const tickHandlers = [];
   const actions = new Map();
   const events = new Map();
-  const lastSent = new WeakMap(); // player -> {key, parts} of the last rpg snapshot sent
+  const lastSent = new WeakMap();
+  // Only the most recent projection lives with each object. IDs are unique across
+  // reconnects and removals, so reusing a player or entity id cannot hide a change.
+  const revisions = new WeakMap();
+  let nextRevision = 0;
+  function revision(owner, json) {
+    const prev = revisions.get(owner);
+    if (prev?.json === json) return prev.id;
+    const id = ++nextRevision;
+    revisions.set(owner, { json, id });
+    return id;
+  }
   // name -> (location) => {status:'loading'|'ready'|'failed', ...}: what the server still prepares for a place
   // (its people, ...). Sent with every snapshot as `readiness` so a joining client can wait for it.
   const readinessProviders = new Map();
@@ -250,11 +284,13 @@ export function createRpgRuntime(opts) {
       if (typeof name !== 'string' || !name || typeof fn !== 'function') throw new TypeError('readiness needs a name and a function');
       (perPlayer ? privateReadinessProviders : readinessProviders).set(name, fn);
     },
-    onAction(verb, fn) {
+    // Tracked handlers call dirty/touchEntity BEFORE any non-actor mutation,
+    // including inside their event hooks. Other features retain the legacy contract.
+    onAction(verb, fn, { tracked = false } = {}) {
       if (!isValidVerb(verb)) throw new TypeError(`invalid action verb ${JSON.stringify(verb)}`);
       if (actions.has(verb)) throw new Error(`action ${verb} is already registered`);
       if (typeof fn !== 'function') throw new TypeError('action handler must be a function');
-      actions.set(verb, fn);
+      actions.set(verb, { fn, tracked });
     },
     /** Run a trusted, deferred feature callback with the same save and rollback as a player action. */
     runAtomic: (player, label, fn) => transact(player, label, fn),
@@ -286,9 +322,9 @@ export function createRpgRuntime(opts) {
       }
     },
     /**
-     * Records an entity's current fields so a failed action restores them. Entities in the actor's
-     * location (and the entity Map's membership) are recorded automatically; call this BEFORE
-     * mutating an entity elsewhere. No-op outside actions.
+     * Records current fields before an entity mutation. Tracked handlers call this for
+     * every touched entity. Other handlers automatically snapshot the actor's location.
+     * Membership is captured separately on the first structural edit.
      */
     touchEntity(entity) {
       snapEntity(entity);
@@ -326,7 +362,7 @@ export function createRpgRuntime(opts) {
     loadWorld: (prefix) => (typeof worldStore?.load === 'function' ? worldStore.load(prefix) : []),
     /**
      * Marks a player as changed. Inside an action/leave the player joins the atomic save (call it
-     * BEFORE mutating a player outside the actor's location so it can be rolled back); otherwise the
+     * BEFORE mutating any non-actor in a tracked action, or anyone outside the location). Otherwise the
      * change is saved by the periodic save.
      */
     dirty(player) {
@@ -377,15 +413,16 @@ export function createRpgRuntime(opts) {
     return out;
   }
 
-  function publicPeer(p) {
+  const encodeSheet = sheetEncoder();
+  const appearances = new WeakMap();
+
+  function publicPeer(p, concealment, form) {
     const peer = { id: p.id, name: p.name, x: r3(p.x), z: r3(p.z), yaw: r3(p.yaw), moving: !!p.moving };
     const rpg = p.rpg || {};
     if (rpg.portal?.to === rpg.location && Number.isFinite(rpg.portal?.footY)) peer.y = rpg.portal.footY;
     if (typeof rpg.readied === 'boolean') peer.readied = rpg.readied;
     if (rpg.defeated) peer.defeated = true;
-    const concealment = ctx.services.peerConcealment?.(p);
     if (concealment) peer.concealment = concealment;
-    const form = ctx.services.conditionBeastForm?.(p);
     if (form) peer.form = form;
     // server/rpg/mount.js: a horse rider shows the horse flat; a cart driver has no classic peer art.
     if (!form && rpg.mount?.riding === true && rpg.mount.mode === 'cart') peer.transport = 'cart';
@@ -421,87 +458,124 @@ export function createRpgRuntime(opts) {
     return peer;
   }
 
-  // `cache` memoizes work within one sync: per location (string keys) the entities, peers and readiness, and
-  // per player (object keys) the public peer. Each is copied and serialized once, however many viewers share it.
+  const createFrame = () => visibilityFrame(players, sceneOf, ctx.services, config);
+
+  function snapshotCache(frame) {
+    const byLocation = new Map();
+    for (const e of entities.values()) {
+      if (!e) continue;
+      let group = byLocation.get(e.location);
+      if (!group) byLocation.set(e.location, group = []);
+      group.push(e);
+    }
+    return { frame, byLocation, peers: new Map(), locations: new Map() };
+  }
+
+  function sheetOf(p, cache) {
+    const prior = cache.sheets?.get(p);
+    if (prior) return prior;
+    // The client receives live foot height through movement snapshots. The
+    // town resume point can change every step and stays on the server.
+    let character = p.rpg;
+    if (character?.townFloor) {
+      const { townFloor, ...sheet } = character;
+      character = sheet;
+    }
+    if (!cache.sheets) return { character, json: JSON.stringify(character) ?? 'null' };
+    let result;
+    try {
+      const encoded = encodeSheet(p, character);
+      result = { character, encoded, json: encoded.json };
+    } catch (error) {
+      // A malformed private sheet must not prevent other players from
+      // receiving the owner's public appearance.
+      result = { error };
+    }
+    cache.sheets?.set(p, result);
+    return result;
+  }
+
   function peerOf(q, cache) {
-    let v = cache.get(q);
+    let v = cache.peers.get(q);
     if (!v) {
-      const peer = publicPeer(q);
-      const { x, z, yaw, moving, ...rest } = peer; // peer positions stream through `state`
-      v = { peer, rest: JSON.stringify(rest) };
-      cache.set(q, v);
+      const concealment = ctx.services.peerConcealment?.(q);
+      const form = ctx.services.conditionBeastForm?.(q);
+      const sheet = cache.sheets && sheetOf(q, cache).encoded;
+      // Only a full encoded pass can safely share a projection between frames.
+      // Partial action syncs must not scan every nearby player's private sheet.
+      const dynamic = sheet && JSON.stringify({ id: q.id, name: q.name, concealment, form, animation: q.animation });
+      const old = sheet && appearances.get(q);
+      if (old && old.sheet === sheet && old.dynamic === dynamic) {
+        const peer = { ...old.peer, x: r3(q.x), z: r3(q.z), yaw: r3(q.yaw), moving: !!q.moving };
+        v = { id: q.id, peer, rev: old.rev };
+      } else {
+        const peer = publicPeer(q, concealment, form);
+        const { x, z, yaw, moving, ...rest } = peer; // positions stream through state
+        v = { id: q.id, peer, rev: revision(q, JSON.stringify(rest)) };
+        if (sheet) appearances.set(q, { sheet, dynamic, peer, rev: v.rev });
+      }
+      cache.peers.set(q, v);
     }
     return v;
   }
 
   function locationCache(loc, cache) {
-    let c = cache.get(loc);
+    let c = cache.locations.get(loc);
     if (!c) {
       const readiness = { location: loc, ...readinessOf(readinessProviders, loc) };
       c = {
-        entities: [...entities.values()].filter((e) => e && e.location === loc).map((e) => {
+        entities: (cache.byLocation.get(loc) ?? []).map((e) => {
           const v = publicEntity(e);
-          return { e, v, json: JSON.stringify(v) };
+          const json = JSON.stringify(v);
+          return { e, v, json, rev: revision(e, json) };
         }),
-        // Players still on their loading screen (server/game.js `arriving`) are not shown to others yet.
-        peers: [...players.values()].filter((q) => locationOf(q) === loc && !q.arriving).map((q) => ({ id: q.id, scene: sceneOf(q), ...peerOf(q, cache) })),
         readiness,
         readinessJson: JSON.stringify(readiness),
       };
-      cache.set(loc, c);
+      // A town's public entities typically have identical membership for every
+      // viewer. Only owners of a private entity need their own ordered list.
+      c.privateEntities = c.entities.filter(x => x.e.visibleTo != null);
+      c.shared = c.privateEntities.length ? c.entities.filter(x => x.e.visibleTo == null) : c.entities;
+      c.sharedKey = c.shared.map(x => x.rev).join(',');
+      c.deltas = new Map();
+      cache.locations.set(loc, c);
     }
     return c;
   }
 
-  const MAX_RPG_PEERS_IN_CROWD = 64;
-
-  // The snapshot's parts for `p` and its diff key, built from the cached JSON (no full snapshot is assembled).
-  // Peer positions are left out of the key: they alone never trigger a resend.
   function viewOf(p, cache) {
     const loc = locationOf(p);
     const c = locationCache(loc, cache);
-    const scene = sceneOf(p);
-    const ents = c.entities.filter(({ e }) => canSee(e, p));
-    let peers = c.peers.filter((q) => q.id !== p.id && q.scene === scene);
-    if (peers.length > MAX_RPG_PEERS_IN_CROWD) {
-      const partyIds = new Set(ctx.services.partyOf?.(p)?.memberIds ?? []);
-      const partner = ctx.services.tradePartnerOf?.(p);
-      if (partner != null) partyIds.add(partner);
-      const px = p.x ?? 0;
-      const pz = p.z ?? 0;
-      peers = peers
-        .map((q) => {
-          const dx = (q.peer.x ?? 0) - px;
-          const dz = (q.peer.z ?? 0) - pz;
-          return { q, priority: partyIds.has(q.id) ? 0 : 1, d2: dx * dx + dz * dz };
-        })
-        .sort((a, b) => a.priority - b.priority || a.d2 - b.d2 || a.q.id - b.q.id)
-        .slice(0, MAX_RPG_PEERS_IN_CROWD)
-        .map((x) => x.q)
-        .sort((a, b) => a.id - b.id); // id order: a reorder by distance alone must not change the diff key
-    }
-    // Outdoor players just across a boundary (server/rpg/peers.js): public appearance only, in p's frame.
-    // Listed by id, not distance, so walking alone never changes the snapshot's diff key.
-    const across = [...(ctx.services.peerView?.across(p) ?? [])]
+    const shared = !c.privateEntities.some(({ e }) => canSee(e, p));
+    const ents = shared ? c.shared : c.entities.filter(({ e }) => canSee(e, p));
+    const visible = cache.frame.view(p);
+    const peers = [];
+    for (const q of visible.nearby) if (q !== p) peers.push(peerOf(q, cache));
+    const across = [...visible.across]
       .sort((x, y) => x.player.id - y.player.id)
       .map((a) => ({ a, ...peerOf(a.player, cache) }));
     const readiness = privateReadinessProviders.size
       ? { ...c.readiness, ...readinessOf(privateReadinessProviders, loc, p) }
       : c.readiness;
     const locomotion = ctx.services.locomotionMods?.(p);
-    const peerKeys = peers.map((q) => q.rest);
-    for (const { rest } of across) peerKeys.push(rest === '{}' ? '{"across":true}' : `${rest.slice(0, -1)},"across":true}`);
+    // A negative revision distinguishes a projected peer from a same-scene peer.
+    const peerKeys = peers.map((q) => q.rev);
     const peerIds = peers.map((q) => q.id);
-    for (const { a } of across) peerIds.push(a.player.id);
-    // One JSON part per snapshot field: character, entities, peers, readiness, locomotion.
+    for (const q of across) {
+      peerKeys.push(-q.rev);
+      peerIds.push(q.id);
+    }
+    const sheet = sheetOf(p, cache);
+    if (sheet.error) throw sheet.error;
+    const { character, json } = sheet;
     const parts = [
-      JSON.stringify(p.rpg) ?? 'null',
-      `[${ents.map((x) => x.json).join(',')}]`,
-      `[${peerKeys.join(',')}]`,
+      json,
+      shared ? c.sharedKey : ents.map((x) => x.rev).join(','),
+      peerKeys.join(','),
       readiness === c.readiness ? c.readinessJson : JSON.stringify(readiness),
       JSON.stringify(locomotion) ?? 'null',
     ];
-    return { p, loc, ents, peers, across, peerIds, peerKeys, readiness, locomotion, parts, key: parts.join('\n') };
+    return { p, loc, ents, shared: shared ? c : null, peers, across, peerIds, peerKeys, readiness, locomotion, parts, character };
   }
 
   function entityMapOf(ents) {
@@ -540,11 +614,15 @@ export function createRpgRuntime(opts) {
     let ok = true;
     for (const [k, v] of Object.entries(x.v)) {
       if (k[0] === '$') ok = false;
-      if (v === undefined) continue;
+      if (v === undefined || v === old[k]) continue;
       const j = JSON.stringify(v);
       if (j !== undefined && j !== JSON.stringify(old[k])) patch[k] = v;
     }
-    for (const k of Object.keys(old)) if (x.v[k] === undefined || JSON.stringify(x.v[k]) === undefined) del.push(k);
+    for (const k of Object.keys(old)) {
+      const v = x.v[k];
+      if (!Object.hasOwn(x.v, k) || v === undefined ||
+          (v !== old[k] && JSON.stringify(v) === undefined)) del.push(k);
+    }
     if (del.length) patch.$del = del;
     const out = ok && JSON.stringify(patch).length < x.json.length ? patch : null;
     byPrev.set(prevJson, out);
@@ -587,22 +665,26 @@ export function createRpgRuntime(opts) {
   }
 
   /** Per-peer delta `{ upsert?, remove? }` against the viewer's last-sent peers, or null to send full `peers`. */
-  function buildPeerDelta(view, prevPeerMap) {
+  function buildPeerDelta(view, prevPeerMap, slots) {
     if (!prevPeerMap) return null;
     const { peers, across, peerIds, peerKeys } = view;
-    if (peerMapOf(peerIds, peerKeys) === null) return null;
+    if (!view.peerMap) return null;
     const upsert = [];
     for (let i = 0; i < peerIds.length; i++) {
       if (prevPeerMap.get(peerIds[i]) === peerKeys[i]) continue;
-      if (i < peers.length) upsert.push(peers[i].peer);
+      // Reuse a returning appearance only if the exact public projection
+      // (including the sign for a projected peer) was delivered to this socket.
+      if (slots && slots[peerSlot(peerIds[i])] === peerKeys[i]) {
+        const { peer, a } = i < peers.length ? peers[i] : across[i - peers.length];
+        upsert.push([peer.id, a ? r3(a.x) : peer.x, a ? r3(a.z) : peer.z, peer.yaw, peer.moving]);
+      } else if (i < peers.length) upsert.push(peers[i].peer);
       else {
         const { a, peer } = across[i - peers.length];
         upsert.push({ ...peer, x: r3(a.x), z: r3(a.z), across: true });
       }
     }
-    const ids = new Set(peerIds);
     const remove = [];
-    for (const id of prevPeerMap.keys()) if (!ids.has(id)) remove.push(id);
+    for (const id of prevPeerMap.keys()) if (!view.peerMap.has(id)) remove.push(id);
     const delta = {};
     if (upsert.length) delta.upsert = upsert;
     if (remove.length) delta.remove = remove;
@@ -619,14 +701,21 @@ export function createRpgRuntime(opts) {
     // `patch: true` at join: the client merges `peerDelta` and `entityDelta.patch`. A tab still running an older
     // client across a server reload joined without it and must keep getting what it understands.
     const patches = p.patch === true;
-    if (want(0)) msg.character = p.rpg;
+    if (want(0)) msg.character = view.character;
     if (want(1)) {
-      const delta = sameLoc ? buildEntityDelta(ents, prev.entMap, patches ? cache : null) : null;
+      // Skipped frames, older protocols and previous private lists may all
+      // have different bases. Only reuse a patch against the same delivered map.
+      const deltas = sameLoc && patches && prev.entMap ? view.shared?.deltas : null;
+      let delta = deltas?.get(prev.entMap);
+      if (delta === undefined) {
+        delta = sameLoc ? buildEntityDelta(ents, prev.entMap, patches ? cache : null) : null;
+        if (deltas) deltas.set(prev.entMap, delta);
+      }
       if (delta) msg.entityDelta = delta;
       else msg.entities = ents.map((x) => x.v);
     }
     if (want(2)) {
-      const delta = sameLoc && patches ? buildPeerDelta(view, prev.peerMap) : null;
+      const delta = sameLoc && patches ? buildPeerDelta(view, prev.peerMap, prev.peerSlots) : null;
       if (delta) msg.peerDelta = delta;
       else {
         msg.peers = peers.map((q) => q.peer);
@@ -639,8 +728,8 @@ export function createRpgRuntime(opts) {
   }
 
   /** Builds the private snapshot for `p` (`cache` memoizes per-location work within one sync). */
-  function rpgMessage(p, cache = new Map()) {
-    return messageOf(viewOf(p, cache));
+  function rpgMessage(p) {
+    return messageOf(viewOf(p, snapshotCache(createFrame())));
   }
 
   function readinessOf(providers, loc, viewer) {
@@ -657,29 +746,52 @@ export function createRpgRuntime(opts) {
   }
 
   /** Sends rpg snapshots whose content changed. `list` defaults to every live player. */
-  function sync(list = players.values(), { force = false } = {}) {
-    const cache = new Map();
+  function sync(list, { force = false, frame = createFrame() } = {}) {
+    const cache = snapshotCache(frame);
     const patchCache = new Map();
-    for (const p of list) {
+    const encode = opts.sendSnapshot ? snapshotEncoder() : null;
+    if (encode && list === undefined) cache.sheets = new Map();
+    for (const p of list ?? players.values()) {
       if (players.get(p.id) !== p) continue;
       const prev = lastSent.get(p);
       let view, msg;
       try {
         view = viewOf(p, cache);
-        if (!force && prev?.key === view.key) continue;
+        if (!force && prev && view.parts.every((part, i) => part === prev.parts[i])) continue;
+        if (p.delta === true && p.patch === true) {
+          view.peerMap = !force && prev?.parts[2] === view.parts[2]
+            ? prev.peerMap : peerMapOf(view.peerIds, view.peerKeys);
+        }
         msg = messageOf(view, !force && p.delta === true ? prev : null, patchCache);
       } catch (err) {
         log.error('[rpg] snapshot failed:', err);
         continue;
       }
+      const accepted = encode ? opts.sendSnapshot(p, encode(msg, view.parts[0])) : send(p, msg);
+      if (accepted === false) continue;
+      let entMap = null;
+      if (p.delta === true) {
+        if (!force && prev?.parts[1] === view.parts[1]) entMap = prev.entMap;
+        else if (view.shared) entMap = view.shared.entMap ??= entityMapOf(view.ents);
+        else entMap = entityMapOf(view.ents);
+      }
+      // Never mutate a connection's appearance dictionary on a skipped send.
+      let peerSlots;
+      if (p.compact && view.peerMap) {
+        peerSlots = msg.peers ? [] : prev?.peerSlots ?? [];
+        for (const row of msg.peers ?? msg.peerDelta?.upsert ?? []) {
+          const id = Array.isArray(row) ? row[0] : row.id;
+          const slot = peerSlot(id);
+          if (slot >= 0) peerSlots[slot] = view.peerMap.get(id);
+        }
+      }
       lastSent.set(p, {
-        key: view.key,
+        peerSlots,
         loc: view.loc,
         parts: view.parts,
-        entMap: p.delta === true ? entityMapOf(view.ents) : null,
-        peerMap: p.delta === true && p.patch === true ? peerMapOf(view.peerIds, view.peerKeys) : null,
+        entMap,
+        peerMap: view.peerMap ?? null,
       });
-      send(p, msg);
     }
   }
 
@@ -740,16 +852,16 @@ export function createRpgRuntime(opts) {
     } catch (err) {
       return { ok: false, error: userMessage(err) };
     }
-    return transact(p, verb, () => handler(p, args));
+    return transact(p, verb, () => handler.fn(p, args), handler.tracked);
   }
 
-  function transact(p, verb, run) {
+  function transact(p, verb, run, tracked = false) {
     if (txn) return { ok: false, error: 'another action is in progress' };
     const loc = locationOf(p);
     txn = {
       snaps: new Map(),
       entitySnaps: new Map(),
-      entityOrder: [...entities], // membership: dropped loot is removed, killed mobs come back
+      entityOrder: null,
       affected: new Set([p]),
       events: [],
       undo: [],
@@ -757,14 +869,14 @@ export function createRpgRuntime(opts) {
       world: new Map(),
     };
     const t = txn;
-    snap(p);
-    for (const q of players.values()) if (q !== p && locationOf(q) === loc) snap(q);
-    for (const e of entities.values()) if (e && e.location === loc) snapEntity(e);
-    const before = new Map([...t.snaps.keys()].map((q) => [q, locationOf(q)]));
-
     let error = null;
     let saveFailed = false;
     try {
+      snap(p);
+      if (!tracked) {
+        for (const q of players.values()) if (q !== p && locationOf(q) === loc) snap(q);
+        for (const e of entities.values()) if (e && e.location === loc) snapEntity(e);
+      }
       run();
       saveFailed = true;
       save([...t.affected], [...t.world]);
@@ -787,8 +899,10 @@ export function createRpgRuntime(opts) {
       }
       for (const [q, snapshot] of t.snaps) restorePlayer(q, snapshot);
       for (const [e, clone] of t.entitySnaps) restoreInto(e, clone);
-      entities.clear();
-      for (const [id, e] of t.entityOrder) entities.set(id, e);
+      if (t.entityOrder) {
+        entities.clear();
+        for (const [id, e] of t.entityOrder) entities.set(id, e);
+      }
       if (saveFailed) {
         log.error(`[rpg] saving action ${verb} failed; rolled back:`, error);
         return { ok: false, error: 'could not save your progress; nothing changed, try again' };
@@ -808,9 +922,14 @@ export function createRpgRuntime(opts) {
         log.error(`[rpg] afterCommit for ${verb} failed:`, err);
       }
     }
-    const locs = new Set([loc, ...before.values()]);
-    for (const q of t.affected) locs.add(locationOf(q));
-    sync(playersIn(locs));
+    // The game loop coalesces observers on its next snapshot. Standalone
+    // runtimes without a publisher still need to update the whole location.
+    if (config.periodicSnapshots) sync(t.affected);
+    else {
+      const locs = new Set([loc]);
+      for (const q of t.affected) locs.add(locationOf(q));
+      sync(playersIn(locs));
+    }
     return { ok: true };
   }
 
@@ -836,6 +955,7 @@ export function createRpgRuntime(opts) {
     act,
     sync,
     resetSync,
+    createFrame,
     rpgMessage,
     hasAction: (verb) => actions.has(verb),
   };

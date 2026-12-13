@@ -93,12 +93,11 @@ function arena2CatalogLoader(dataPath, worldData) {
 }
 
 /** Default: town placement from the same loader the browser and collision use. Only `source` is kept. */
-function arena2MetaLoader(dataPath, worldData = null) {
+function arena2MetaLoader(dataPath, worldData = null, geometry) {
   let files = null;
   return async (entry) => {
-    files ??= await arena2Files(dataPath);
-    const t = await loadTown(files, { region: entry.regionIndex, location: entry.index, worldData });
-    const s = t.source;
+    const s = geometry ? await geometry.source(entry.id)
+      : (await loadTown(files ??= await arena2Files(dataPath), { region: entry.regionIndex, location: entry.index, worldData, sourceOnly: true })).source;
     return {
       width: s.width,
       height: s.height,
@@ -119,7 +118,7 @@ function arena2MetaLoader(dataPath, worldData = null) {
 export function install(ctx, opts = {}) {
   const log = ctx.log ?? console;
   const loadCatalog = opts.loadCatalog ?? (ctx.dataPath ? arena2CatalogLoader(ctx.dataPath, ctx.services?.worldData?.ready) : null);
-  const loadMeta = opts.loadMeta ?? (ctx.dataPath ? arena2MetaLoader(ctx.dataPath, ctx.services?.worldData?.ready) : null);
+  const loadMeta = opts.loadMeta ?? (ctx.dataPath ? arena2MetaLoader(ctx.dataPath, ctx.services?.worldData?.ready, ctx.services?.geometry) : null);
   const ext = Number.isFinite(ctx.config?.worldHalfExtent) ? ctx.config.worldHalfExtent : Infinity;
 
   let status = loadCatalog ? 'loading' : 'missing';

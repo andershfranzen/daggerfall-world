@@ -135,7 +135,7 @@ export const CLASSIC_MAGIC_SCHOOLS = Object.freeze(['Alteration', 'Restoration',
 
 /** FormulaHelper.getCostFromSettings: C# integer arithmetic, left to right. */
 function classicSettingsCost(type, e, c) {
-  const div = (a, b) => (b ? trunc(a / b) : 0); // a zero per-level divisor would throw in DFU; no classic record has one
+  const div = (a, b) => (b ? trunc(a / b) : 0); // Hidden spell 79 has a zero magnitude divisor. The standalone DFU formula throws here.
   const avgBase = div(e.magnitudeBaseHigh + e.magnitudeBaseLow, 2);
   const avgLevel = div(e.magnitudeLevelBase + e.magnitudeLevelHigh, 2);
   switch (type) {

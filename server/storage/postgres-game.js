@@ -163,6 +163,13 @@ function claimRowOut(row) {
   };
 }
 
+// Only the write-behind coordinator can supply prevalidated immutable JSON.
+const bufferedBatch = Symbol('bufferedBatch');
+const BATCH_SIZE = 128;
+function* chunks(rows) {
+  for (let i = 0; i < rows.length; i += BATCH_SIZE) yield rows.slice(i, i + BATCH_SIZE);
+}
+
 function serializeRpg(player) {
   const text = JSON.stringify(player.rpg ?? {});
   if (typeof text !== 'string') throw new Error('character data is not serializable');
@@ -249,28 +256,51 @@ export async function openPostgresGameStore(options = {}) {
   }
 
   async function writePlayersAndWorld(client, playersList, worldList, ts) {
-    const rows = (playersList ?? []).map((p) => [p.name, p.x, p.z, p.yaw, serializeRpg(p), p.id]);
-    const worldRows = serializeWorldEntries(worldList ?? []);
-    for (const [name, x, z, yaw, rpgText, id] of rows) {
+    const rows = (playersList ?? []).map(p => ({
+      id: p.id, name: p.name, x: p.x, z: p.z, yaw: p.yaw, rpgText: serializeRpg(p),
+    }));
+    await writeBatch(client, rows, [], worldList, ts);
+  }
+
+  async function writeBatch(client, rows, positions, worldList, ts) {
+    // PostgreSQL may choose either duplicate in UPDATE FROM, and rejects duplicate
+    // ON CONFLICT targets. Preserve the old sequential last-write-wins semantics.
+    const players = new Map(rows.map(p => [Number(p.id), p]));
+    const world = new Map(serializeWorldEntries(worldList ?? []));
+    for (const batch of chunks([...players.values()])) {
       await client.query(
-        `UPDATE players
-            SET name = $1, x = $2, z = $3, yaw = $4, rpg = $5::jsonb, last_seen = $6
-          WHERE id = $7`,
-        [name, x, z, yaw, rpgText, ts, id],
+        `UPDATE players AS p
+            SET name = b.name, x = b.x, z = b.z, yaw = b.yaw, rpg = b.rpg::jsonb, last_seen = $7
+           FROM unnest($1::bigint[], $2::text[], $3::float8[], $4::float8[], $5::float8[], $6::text[])
+             AS b(id, name, x, z, yaw, rpg)
+          WHERE p.id = b.id`,
+        [batch.map(p => p.id), batch.map(p => p.name), batch.map(p => p.x),
+          batch.map(p => p.z), batch.map(p => p.yaw), batch.map(p => p.rpgText), ts],
       );
     }
-    for (const [key, text] of worldRows) {
-      if (text === null) {
-        await client.query('DELETE FROM world_state WHERE key = $1', [key]);
-      } else {
-        await client.query(
-          `INSERT INTO world_state (key, value, updated_at)
-           VALUES ($1, $2::jsonb, $3)
-           ON CONFLICT (key) DO UPDATE
-             SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
-          [key, text, ts],
-        );
-      }
+    for (const batch of chunks(positions)) {
+      await client.query(
+        `UPDATE players AS p SET x = b.x, z = b.z, yaw = b.yaw, last_seen = $5
+           FROM unnest($1::bigint[], $2::float8[], $3::float8[], $4::float8[]) AS b(id, x, z, yaw)
+          WHERE p.id = b.id`,
+        [batch.map(p => p.id), batch.map(p => p.x), batch.map(p => p.z), batch.map(p => p.yaw), ts],
+      );
+    }
+    const writes = [], deletes = [];
+    for (const [key, text] of world) {
+      if (text === null) deletes.push(key);
+      else writes.push([key, text]);
+    }
+    for (const batch of chunks(writes)) {
+      await client.query(
+        `INSERT INTO world_state (key, value, updated_at)
+         SELECT k, v::jsonb, $3 FROM unnest($1::text[], $2::text[]) AS b(k, v)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [batch.map(([key]) => key), batch.map(([, text]) => text), ts],
+      );
+    }
+    for (const batch of chunks(deletes)) {
+      await client.query('DELETE FROM world_state WHERE key = ANY($1::text[])', [batch]);
     }
   }
 
@@ -521,7 +551,7 @@ export async function openPostgresGameStore(options = {}) {
     /** Primary (last selected / lowest slot active) character for the account, or null. */
     async findByAccount(accountId) {
       const { rows } = await pool.query(
-        `SELECT ${SEL_PLAYER}, a.username
+        `SELECT ${SEL_ROSTER}
            FROM account_characters a
            JOIN players p ON p.id = a.player_id
           WHERE a.account_id = $1`,
@@ -978,6 +1008,10 @@ export async function openPostgresGameStore(options = {}) {
       await transaction((client) => writePlayersAndWorld(client, players, world, ts));
     },
 
+    [bufferedBatch](rows, positions, world) {
+      return transaction(client => writeBatch(client, rows, positions, world, now()));
+    },
+
     /** World-state rows whose key starts with `prefix`: [[key, parsedValue]]. */
     async loadWorld(prefix = '') {
       const { rows } = await pool.query(
@@ -1033,7 +1067,7 @@ export function createBufferedGameStore(pgStore, options = {}) {
   const { onError = null, retryMs = 2000 } = options;
 
   // Latest un-committed snapshots keyed by player.id / world key.
-  const pendingPlayers = new Map(); // id -> { id, name, x, z, yaw, rpg }
+  const pendingPlayers = new Map(); // id -> immutable character snapshot
   const pendingWorld = new Map(); // key -> value (parsed clone) | null
   // In-memory world_state mirror so synchronous callers (e.g. createRpgRuntime) can loadWorld() without awaiting.
   const worldCache = new Map(); // key -> parsed value
@@ -1043,6 +1077,42 @@ export function createBufferedGameStore(pgStore, options = {}) {
 
   let inFlight = null; // Promise for the currently running commit batch
   let lastError = null;
+  // Bounded by both count and bytes. Eviction only costs an extra full write.
+  const committed = new Map();
+  let retainedBytes = 0;
+  let oldestWrite = null;
+  let lastBatchMs = 0;
+  let positionWrites = 0;
+  function forget(id) {
+    const prev = committed.get(id);
+    if (prev) retainedBytes -= prev.bytes;
+    committed.delete(id);
+  }
+
+  async function commitBatch(players, world) {
+    if (!pgStore[bufferedBatch]) return pgStore.saveCharacters(players, world);
+    const rows = [], positions = [];
+    for (const p of players) {
+      const prev = committed.get(p.id);
+      if (prev && prev.name === p.name && prev.rpgText === p.rpgText) positions.push(p);
+      else rows.push(p);
+    }
+    try {
+      await pgStore[bufferedBatch](rows, positions, world);
+    } catch (error) {
+      // A broken connection can leave COMMIT's outcome unknown.
+      for (const p of players) forget(p.id);
+      throw error;
+    }
+    positionWrites += positions.length;
+    for (const p of rows) {
+      forget(p.id);
+      const bytes = Buffer.byteLength(p.rpgText);
+      committed.set(p.id, { name: p.name, rpgText: p.rpgText, bytes });
+      retainedBytes += bytes;
+      while (committed.size > 1024 || retainedBytes > 16 * 1024 * 1024) forget(committed.keys().next().value);
+    }
+  }
   let committedBatches = 0;
   let failedBatches = 0;
   let closed = false;
@@ -1063,12 +1133,12 @@ export function createBufferedGameStore(pgStore, options = {}) {
       // Validate synchronously so oversized / unserializable state throws immediately.
       const rpgText = serializeRpg(p);
       return {
-        id: p.id,
+        id: Number(p.id),
         name: p.name,
         x: p.x,
         z: p.z,
         yaw: p.yaw,
-        rpg: JSON.parse(rpgText),
+        ...(pgStore[bufferedBatch] ? { rpgText } : { rpg: JSON.parse(rpgText) }),
       };
     });
   }
@@ -1110,7 +1180,9 @@ export function createBufferedGameStore(pgStore, options = {}) {
         if (!batchPlayers.length && !batchWorld.length) break;
 
         try {
-          await pgStore.saveCharacters(batchPlayers, batchWorld);
+          const started = performance.now();
+          await commitBatch(batchPlayers, batchWorld);
+          lastBatchMs = performance.now() - started;
           committedBatches += 1;
           lastError = null;
         } catch (err) {
@@ -1135,6 +1207,7 @@ export function createBufferedGameStore(pgStore, options = {}) {
           return;
         }
       }
+      if (!hasPending()) oldestWrite = null;
       inFlight = null;
       resolveWaiters(null);
     } catch (err) {
@@ -1206,7 +1279,12 @@ export function createBufferedGameStore(pgStore, options = {}) {
           }
           return outcome;
         } finally {
-          for (const cid of normScope.characterIds) fencedCharacters.delete(cid);
+          for (const cid of tracker.playerIds) forget(cid);
+          for (const cid of normScope.characterIds) {
+            forget(cid);
+            fencedCharacters.delete(cid);
+          }
+          if (!hasPending() && !inFlight) oldestWrite = null;
           scheduleDrain();
         }
       });
@@ -1245,7 +1323,8 @@ export function createBufferedGameStore(pgStore, options = {}) {
       if (!players.length && !world.length) return;
       const pSnaps = snapshotPlayers(players);
       const wSnaps = snapshotWorld(world);
-      for (const snap of pSnaps) pendingPlayers.set(snap.id, snap);
+      oldestWrite ??= performance.now();
+      for (const snap of pSnaps) pendingPlayers.set(Number(snap.id), snap);
       for (const [k, v] of wSnaps) {
         pendingWorld.set(k, v);
         if (v === null) worldCache.delete(k);
@@ -1284,6 +1363,9 @@ export function createBufferedGameStore(pgStore, options = {}) {
         pendingPlayers: pendingPlayers.size,
         pendingWorld: pendingWorld.size,
         inFlight: inFlight !== null,
+        busyMs: oldestWrite == null ? 0 : performance.now() - oldestWrite,
+        lastBatchMs,
+        positionWrites,
         committedBatches,
         failedBatches,
         lastError,

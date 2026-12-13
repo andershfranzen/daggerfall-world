@@ -68,7 +68,7 @@ export function billboardCorners(x, y, z, w, h, yaw) {
 export class SpritePass {
   constructor() {
     this.version = -1;
-    this.textures = new Map(); // archive → { tex, entry }
+    this.textures = new Map(); // archive → { gl, tex, entry }
     this.data = new Float32Array(MAX_SPRITES * 6 * FLOATS);
     this.items = [];
   }
@@ -83,10 +83,17 @@ export class SpritePass {
     this.version = renderer.contextVersion;
   }
 
+  release(entry) {
+    const have = this.textures.get(entry.archive);
+    if (have?.entry !== entry) return;
+    this.textures.delete(entry.archive);
+    have.gl.deleteTexture(have.tex);
+  }
+
   #texture(gl, entry) {
     const have = this.textures.get(entry.archive);
     if (have && have.entry === entry) return have.tex;
-    if (have) gl.deleteTexture(have.tex);
+    if (have) this.release(have.entry);
     const { atlas } = entry;
     if (atlas.width > this.maxTex || atlas.height > this.maxTex) return null;
     const tex = gl.createTexture();
@@ -97,7 +104,7 @@ export class SpritePass {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    this.textures.set(entry.archive, { tex, entry });
+    this.textures.set(entry.archive, { gl, tex, entry });
     return tex;
   }
 

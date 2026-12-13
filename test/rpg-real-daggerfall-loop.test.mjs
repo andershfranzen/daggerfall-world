@@ -222,6 +222,14 @@ test('[asset][live] real Daggerfall opening: create, Privateer’s Hold start, f
   const port = live.port;
   live = null;
   live = await startLiveWorld({ dir: tmp.dir, port, arena2Dir: ARENA2 });
+  // The restored characters can join before new-character loading finishes.
+  // Wait for that work before shutting down the restarted server.
+  await svc().quests.openingReady;
+  const exterior = svc().portals.into(OPENING_DUNGEON).from;
+  for (const location of [OPENING_DUNGEON, exterior]) {
+    const area = await svc().collision.whenSettled(location);
+    assert.equal(area.status, 'ready', 'restart collision for ' + location);
+  }
   for (const c of [a, b]) {
     const name = c.jar.user.username;
     const again = await connect(c.jar);

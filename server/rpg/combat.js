@@ -20,8 +20,9 @@
 // Game events (ctx.nearby unless noted)
 //   swing {playerId, direction, weapon}             every accepted attack, hit or miss, targeted or not
 //   hit {playerId, attackerId?, entityId, damage, hp, maxHp, source}
-//   miss {playerId, entityId} / ineffective (private) {entityId, text}
-//   monsterAttack {entityId, targetId, hit, damage}
+//   miss {playerId, entityId, defense?} / ineffective (private) {entityId, text}
+//   monsterAttack {entityId, targetId, hit, damage, defense?, absorbed?}
+//   absorbed (private) {entityId?} for fully shielded damage outside those attack events
 //   death {entityId, name, killerId}; kill (private, killer) {entityId, name}
 //   defeat {playerId, name, by}; resurrect {playerId, x, z} (after combat.rise or resurrectMs); looted {entityId, playerId}; loot (private)
 // Gameplay events (ctx.emit): swing {player, playerId, direction}, damage {target, source, amount},
@@ -45,6 +46,7 @@ import {
   RESERVED_IDS,
   UNDERWATER_TABLE,
   hasBowAttack,
+  hasParrySound,
   DUNGEON_TABLE,
   chooseEncounter,
   classicDungeonSlots,
@@ -292,8 +294,13 @@ export function install(ctx, options = {}) {
   function playerView(p) {
     const c = characterOf(p);
     let armor = [100, 100, 100, 100, 100, 100, 100];
+    let shield;
     try {
-      if (typeof S.getArmorValues === 'function') armor = armorToHit(S.getArmorValues(p));
+      if (typeof S.getArmorValues === 'function') {
+        armor = armorToHit(S.getArmorValues(p));
+        const item = S.getEquippedShield?.(p);
+        if (item) shield = BODY_PART_NAMES.map((part) => item.covers.includes(part) ? item.armorValue * 5 : 0);
+      }
     } catch {}
     const enchantmentArmor = Number(S.enchantmentModifiers?.(p)?.armor) || 0;
     if (enchantmentArmor) armor = armor.map((value) => value - enchantmentArmor);
@@ -306,7 +313,7 @@ export function install(ctx, options = {}) {
       luck: effectiveStat(p, 'Luck', stat(c, 'Luck')),
       criticalStrike: skillOf(c, 'Critical Strike'),
       dodging: skillOf(c, 'Dodging'),
-      armor,
+      armor, shield,
       adrenaline,
       chanceToHit: Number(S.enchantmentChanceToHit?.(p)) || 0, // DaggerfallEntity.ChanceToHitModifier (BadReactionsFrom)
       monster: false,
@@ -317,6 +324,7 @@ export function install(ctx, options = {}) {
     const m = e._m;
     const a = e._career?.attributes ?? e._mcareer?.attributes;
     const physical = {
+      shield: e._shield,
       strength: effectiveStat(e, 'Strength', a?.Strength ?? 50),
       agility: effectiveStat(e, 'Agility', a?.Agility ?? 50),
       luck: effectiveStat(e, 'Luck', a?.Luck ?? 50),
@@ -477,6 +485,7 @@ export function install(ctx, options = {}) {
       e._career = resolved.career;
       e._weapon = kit.weapon;
       e._armor = kit.armor;
+      e._shield = kit.shieldBonus;
       e._items = kit.items;
       e.hp = e.maxHp = rollClassHealth(level, resolved.career.hitPointsPerLevel, random);
       if (resolved.career.tolerances) e.resistances = { ...resolved.career.tolerances };
@@ -496,6 +505,7 @@ export function install(ctx, options = {}) {
         const kit = rollEquipment(playerLevel, random, { variant, monsterArmor: m.armor * 5 });
         e._items = kit.items;
         e._armor = kit.armor;
+        e._shield = kit.shieldBonus;
         // EnemyEntity / CalculateAttackDamage: the weapon is used unless the weaponless attack averages more.
         const weaponAvg = Math.trunc((kit.weapon.min + kit.weapon.max) / 2);
         const bareAvg = Math.trunc((m.attacks[0][0] + m.attacks[0][1]) / 2);
@@ -787,7 +797,10 @@ export function install(ctx, options = {}) {
     if (ctx.entities.get(e.id) !== e || e.dead || transforming(e) || !(amount >= 1)) return { damage: 0, hp: e.hp, killed: false };
     const remaining = S.absorbDamage?.(e, amount);
     if (Number.isFinite(remaining)) amount = Math.max(0, Math.min(amount, remaining));
-    if (amount < 1) return { damage: 0, hp: e.hp, killed: false, absorbed: true };
+    if (amount < 1) {
+      if (attacker && ctx.players.get(attacker.id) === attacker) ctx.notify(attacker, { kind: 'absorbed', entityId: e.id });
+      return { damage: 0, hp: e.hp, killed: false, absorbed: true };
+    }
     const monster = attacker?._m ? attacker : null;
     const player = monster ? null : attacker;
     const owner = monster ? allyOwner(monster) : player;
@@ -909,11 +922,21 @@ export function install(ctx, options = {}) {
       c.health = Math.max(c.health ?? 0, Math.min(c.maxHealth, 12));
     }
     delete p.rpg.defeated;
+    if (ctx.inAction?.()) {
+      for (const timers of [resurrectAt, downedAt, reviveGraceUntil]) {
+        const before = timers.get(p.id);
+        ctx.onRollback(() => {
+          if (before === undefined) timers.delete(p.id);
+          else timers.set(p.id, before);
+        });
+      }
+    }
     resurrectAt.delete(p.id);
     downedAt.delete(p.id);
     reviveGraceUntil.set(p.id, ctx.now() + REVIVE_GRACE_MS);
     for (const e of ctx.entities.values()) {
       if (e?._m && e._targetId === p.id) {
+        ctx.touchEntity?.(e);
         e._targetId = null;
         e._pursuit = null;
       }
@@ -1357,8 +1380,9 @@ export function install(ctx, options = {}) {
 
   function monsterStrike(e, p, ranged = false) {
     const r = rollMonsterStrike(e, playerView(p), reflexesOf(characterOf(p)), e._weapon);
+    const landed = r.damage > 0;
     let absorbed = false;
-    if (r.damage > 0) S.breakMagicConcealment?.(e);
+    if (landed) S.breakMagicConcealment?.(e);
     // EnemyAttack.ShootBow: the arrow ends up in the target's inventory.
     if (ranged && typeof S.giveItem === 'function') {
       try {
@@ -1390,7 +1414,8 @@ export function install(ctx, options = {}) {
       } catch {}
     }
     entityEvent(e, { kind: 'monsterAttack', entityId: e.id, targetId: p.id, hit: r.damage > 0, damage: r.damage, ...(ranged ? { ranged: true } : {}),
-      ...(absorbed ? { absorbed: true } : {}) });
+      ...(r.blocked ? { defense: 'block' } : {}),
+      ...(absorbed ? { absorbed: true } : landed && !r.damage ? { negated: true } : {}) });
   }
 
   /**
@@ -1722,7 +1747,7 @@ export function install(ctx, options = {}) {
     if (typeof args.ready !== 'boolean') throw new Error('ready must be true or false.');
     if (args.ready) requireFighter(p);
     p.rpg.readied = args.ready;
-  });
+  }, { tracked: true });
 
   function facingWithin(p, e, arcDeg) {
     const off = Math.abs(wrapAngle(yawTo(p, e) - p.yaw));
@@ -1890,7 +1915,8 @@ export function install(ctx, options = {}) {
       }
       const rawDamage = r.damage + enchantmentDamage;
       if (!r.hit || rawDamage <= 0) {
-        ctx.nearby(locationOf(p), { kind: 'miss', playerId: p.id, entityId: `player:${target.id}`, pvp: true });
+        ctx.nearby(locationOf(p), { kind: 'miss', playerId: p.id, entityId: `player:${target.id}`, pvp: true,
+          targetPlayerId: target.id, ...(r.blocked ? { defense: 'block' } : {}) });
         return;
       }
       if (typeof S.advanceSkill === 'function') {
@@ -1961,7 +1987,8 @@ export function install(ctx, options = {}) {
     const damage = r.damage + enchantmentDamage;
     if (!r.hit || damage <= 0) {
       if (target.hostile !== false) provoke(target, p);
-      entityEvent(target, { kind: 'miss', playerId: p.id, entityId: target.id });
+      const defense = r.blocked ? 'block' : !r.hit && weapon && hasParrySound(target._m.id) ? 'parry' : null;
+      entityEvent(target, { kind: 'miss', playerId: p.id, entityId: target.id, ...(defense ? { defense } : {}) });
       return;
     }
     if (typeof S.advanceSkill === 'function') {
@@ -2018,9 +2045,18 @@ export function install(ctx, options = {}) {
       }
     }
     // Only now, after every grant succeeded, is the corpse marked as searched.
+    ctx.touchEntity(e);
     e._claimedBy = p.id;
     e.looted = true;
     e.lootable = false;
+    if (e._quest?.foe) {
+      const questLoot = S.quests?.claimLoot?.(p, e);
+      if (questLoot?.gold) {
+        gold += questLoot.gold;
+        artItems.push({ template: 'gold' });
+      }
+      if (questLoot?.items) items.push(...questLoot.items);
+    }
     const parts = [gold > 0 ? `${gold} gold` : null, ...items].filter(Boolean);
     ctx.notify(p, {
       kind: 'loot',
@@ -2032,7 +2068,7 @@ export function install(ctx, options = {}) {
     });
     entityEvent(e, { kind: 'looted', entityId: e.id, playerId: p.id });
     ctx.emit('loot', { player: p, entity: e, gold, items });
-  });
+  }, { tracked: true });
 
   // The player's own death movie ended (played through or skipped, DaggerfallVidPlayerWindow): get up at the
   // location's spawn now instead of at the resurrectMs cap. A player who is no longer defeated gets nothing.
@@ -2051,9 +2087,9 @@ export function install(ctx, options = {}) {
     if (dist(p, t) > cfg.reviveReach + cfg.reachSlack) throw new Error('That is too far away.');
     ctx.dirty(t);
     resurrect(t, { inPlace: true, fraction: cfg.assistFraction });
-    S.pvp?.onPlayerHelp?.(p, t);
+    ctx.afterCommit(() => S.pvp?.onPlayerHelp?.(p, t));
     ctx.notify(t, { kind: 'combat', text: `${p.name} helps you to your feet.` });
-  });
+  }, { tracked: true });
 
   // ------------------------------------------------------------------ services
 
@@ -2106,7 +2142,16 @@ export function install(ctx, options = {}) {
     const before = c.health;
     const isPlayerOrReflected = source && (ctx.players.get(source.id) === source || source.kind === 'reflected');
     const src = source?.kind === 'monster' || isPlayerOrReflected ? source : null;
-    hurtPlayer(p, Math.trunc(amount), src, undefined, cause ?? (source?.kind === 'trap' ? 'trap' : 'other'));
+    const applied = hurtPlayer(p, Math.trunc(amount), src, undefined, cause ?? (source?.kind === 'trap' ? 'trap' : 'other'));
+    if (applied === 'absorbed') ctx.notify(p, { kind: 'absorbed' });
+    // Physical PvP publishes its own hit. For spells tell just the caster what
+    // landed, without broadcasting the victim's health or echoing private hurt.
+    if (cause === 'spell' && src && src !== p && ctx.players.get(src.id) === src) {
+      const entityId = `player:${p.id}`;
+      if (applied === 'absorbed') ctx.notify(src, { kind: 'absorbed', entityId });
+      else if (applied > 0) ctx.notify(src, { kind: 'hit', playerId: src.id, entityId, targetPlayerId: p.id,
+        pvp: true, source: 'magic', damage: applied });
+    }
     return Math.max(0, before - (characterOf(p)?.health ?? before));
   };
   S.monstersIn = (location) => [...ctx.entities.values()].filter((e) => e.kind === 'monster' && e._m && !e.dead && e.location === location);

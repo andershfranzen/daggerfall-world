@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { SpritePass } from '../client/gameplay/actors/spritePass.js';
 
 import {
   TARGET_HEIGHT_M,
@@ -329,6 +330,14 @@ describe('PeerDollLibrary', () => {
     const entryB = await lib.load(peerB);
     assert.ok(entryA && entryB);
 
+    const pass = new SpritePass();
+    const deleted = [];
+    const gl = { deleteTexture(tex) { deleted.push(tex); } };
+    lib.onEvict = entry => pass.release(entry);
+    for (const entry of [entryA, entryB]) {
+      pass.textures.set(entry.archive, { gl, tex: entry.archive, entry });
+    }
+
     // Touch peerA so peerB becomes the least recently used.
     assert.strictEqual(lib.get(peerA), entryA);
 
@@ -340,6 +349,30 @@ describe('PeerDollLibrary', () => {
     assert.ok(lib.entries.has(peerDollSignature(peerA)), 'peerA was touched and must remain');
     assert.ok(!lib.entries.has(peerDollSignature(peerB)), 'peerB was LRU and must be evicted');
     assert.ok(lib.entries.has(peerDollSignature(peerC)), 'peerC was just added and must remain');
+    assert.deepEqual(deleted, [entryB.archive]);
+    lib.setFiles(null);
+    assert.deepEqual(deleted, [entryB.archive, entryA.archive]);
+    assert.equal(pass.textures.size, 0);
+  });
+
+  it('keeps texture count bounded across 1,000 equipment changes and releases the rest on disposal', async () => {
+    const lib = new PeerDollLibrary({
+      buildDollFn: () => ({ width: 1, height: 1, rgba: new Uint8Array([0, 0, 0, 255]) }),
+      loadPalette: async () => makePalette(),
+    });
+    const pass = new SpritePass();
+    const deleted = new Set();
+    const gl = { deleteTexture(tex) { deleted.add(tex); } };
+    lib.onEvict = entry => pass.release(entry);
+    for (let i = 0; i < 1000; i++) {
+      const entry = await lib.load(makeSamplePeer({ weapon: { template: 'item-' + i } }));
+      pass.textures.set(entry.archive, { gl, tex: i, entry });
+      assert.ok(pass.textures.size <= lib.maxEntries);
+    }
+    assert.equal(deleted.size, 1000 - lib.maxEntries);
+    lib.dispose();
+    assert.equal(pass.textures.size, 0);
+    assert.equal(deleted.size, 1000);
   });
 
   it('invalidates cached entries and discards in-flight loads when setFiles bumps generation', async () => {

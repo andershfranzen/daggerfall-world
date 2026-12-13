@@ -6,7 +6,7 @@ The installed QBN supplies the demand and the matching QRC supplies its text. Pa
 
 | Invitation | Work after delivery | Completion and failure exercised |
 |---|---|---|
-| Thieves Guild `O0A0AL00` | Read the letter, take the clothing from the named residence, read the tucked note and show the clothing to the contact. | One gold, a dungeon map discovery and rank zero. A second initiate read the letter and let its 90-day clock expire. |
+| Thieves Guild `O0A0AL00` | Read the letter, take the clothing from the named residence, read the tucked note and show the clothing to the contact. | One gold, a dungeon map discovery and rank zero. A second initiate read the letter and let its 90-day, one-minute clock expire. The letter rounds up to 91 days. |
 | Dark Brotherhood `L0A01L00` | Read the letter and visit the apothecary, take the decanter from the residence so the script uses up the vial, use **Put back wine decanter** in the Journal, then report to the contact. | One gold and rank zero. A second initiate reported before finishing the work, got the original failure message and reputation penalty, faced the indoor ambush and let the contract expire. |
 
 The installed-data fixture used three characters in one temporary SQLite world. It checked that another character in the same room could neither see nor take the clothing, talk to the private contact, receive the reward, see the letter’s map clue or change either initiation. It restarted with an unfinished Brotherhood initiation and a carried decanter, then verified both paid memberships and failures on a second restart. [Initiation regression](../test/rpg-special-quests.test.mjs)

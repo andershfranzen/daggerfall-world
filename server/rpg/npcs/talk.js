@@ -3,7 +3,7 @@
 // built from the town's real buildings and people. DOM-free and deterministic, so it is unit tested directly.
 //
 // The rules follow the shape of the classic talk window: three tones, a social group per speaker that prefers
-// one of them, and skill-based acceptance. The numbers, groups and every line below are this project's own.
+// one of them, and skill-based acceptance. Quest answers also use the DFU TalkManager tables and installed TEXT.RSC.
 
 import { hash32, skillValue } from './rules.js';
 
@@ -215,4 +215,25 @@ export function learnPlace(rpg, town, entry) {
   const towns = Object.keys(all);
   if (towns.length > MAX_LEARNED_TOWNS) delete all[towns[0] === town ? towns[1] : towns[0]];
   return entry;
+}
+
+// DFU TalkManager.answersToNonDirections and knowledgeModifiers, question
+// types 4–6. Use a stable speaker/subject roll, independent of quest RNG.
+const GROUP_INDEX = { commoners: 0, merchants: 1, learned: 2, nobility: 3, underworld: 4 };
+const QUEST_KNOWLEDGE = {
+  place: [0, 3, 5, 2, 0],
+  person: [-4, -3, -6, -3, 4],
+  item: [-7, -5, 7, 0, 1],
+};
+export function questAnswer(rsc, speaker, topic, session, attitude, seed) {
+  if (!rsc) return { text: '%hnt', rumor: false };
+  const group = GROUP_INDEX[socialGroup(speaker)];
+  const reaction = attitude === 'friendly' ? 2 : attitude === 'cold' ? 0 : 1;
+  const knows = session.spymaster || topic.sameBuilding || (!session.answeredInfo &&
+    hash32(speaker.id + ':' + topic.key) % 20 < 10 + QUEST_KNOWLEDGE[topic.kind][group]);
+  const offset = [1, 0, 2, 3, 4][group];
+  const id = (knows ? 7260 : 7250) + offset + 15 * reaction;
+  const variants = rsc.variants(!knows && id === 7254 ? 7304 : id);
+  const text = variants?.length ? variants[seed % variants.length].trim() : '%hnt';
+  return { text, rumor: !session.spymaster && text.includes('%hnt2') };
 }

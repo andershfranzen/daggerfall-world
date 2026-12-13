@@ -199,7 +199,10 @@ export function emitTexturedPolygon(out, poly, rect) {
         const lt = Math.min(1, Math.max(0, q.t - j));
         return [rect.u0 + ls * rect.du, rect.v0 + lt * rect.dv];
       };
-      for (let k = 1; k < cell.length - 1; k++) out.tri(cell[0].p, cell[k].p, cell[k + 1].p, uvOf(cell[0]), uvOf(cell[k]), uvOf(cell[k + 1]));
+      for (let k = 1; k < cell.length - 1; k++) {
+        if (out.geometryOnly) out.tri(cell[0].p, cell[k].p, cell[k + 1].p);
+        else out.tri(cell[0].p, cell[k].p, cell[k + 1].p, uvOf(cell[0]), uvOf(cell[k]), uvOf(cell[k + 1]));
+      }
     }
   }
 }
@@ -236,7 +239,7 @@ class GrowableF32 {
 // ---------------------------------------------------------------------------
 // Texture atlas
 
-async function buildAtlas(keys, index, palette, label) {
+async function buildAtlas(keys, index, palette, label, geometryOnly) {
   const archives = new Map();
   const images = [];
   for (const key of keys) {
@@ -249,9 +252,19 @@ async function buildAtlas(keys, index, palette, label) {
       ta = new TextureArchive(new Uint8Array(await f.arrayBuffer()), archive);
       archives.set(archive, ta);
     }
+    // Collision needs the same repeat boundaries as rendering, but no pixels.
+    if (geometryOnly) {
+      const rec = ta.records[record];
+      if (!rec || rec.width <= 0 || rec.height <= 0 || rec.width > 1024 || rec.height > 1024) {
+        throw new WorldDataError(`${ta.label}: invalid dimensions for record ${record}`);
+      }
+      images.push({ key, width: rec.width, height: rec.height });
+      continue;
+    }
     const img = ta.decode(record);
     images.push({ key, ...img });
   }
+  if (geometryOnly) return { atlas: null, rects: new Map(images.map(img => [img.key.id, img])) };
   // Shelf pack, tallest first.
   const order = images.map((_, i) => i).sort((a, b) => images[b].height - images[a].height || images[b].width - images[a].width);
   let x = 0, y = 0, shelf = 0;
@@ -425,6 +438,7 @@ export function deckHeight(positions, x, z, cap = Infinity, { step = 0.75, heigh
  * @param {{region?: string|number, location?: string|number, worldData?: object|null}} [options] - defaults to Gothway Garden, Daggerfall.
  *   `worldData`: Daggerfall Unity WorldData replacements (wilderness/replacements.js); null forces vanilla. Omitted:
  *   the page uses the game server's, Node uses none (the server passes its provider explicitly).
+ *   `geometryOnly` skips render buffers. `sourceOnly` returns just {source} after spawn placement.
  *   `winter`: Daggerfall Unity's ClimateSeason.Winter textures (snow ground, roofs and walls where the climate has them);
  *   geometry is the same either way (client/world/exterior/season.js).
  * @returns {Promise<object>} see client/world/README.md
@@ -440,7 +454,8 @@ export async function loadTown(files, options = {}) {
   const maps = await BsaArchive.open(mapsF, 'MAPS.BSA', NAME_RECORD);
   const blocksBsa = await BsaArchive.open(blocksF, 'BLOCKS.BSA', NAME_RECORD);
   const arch = await BsaArchive.open(archF, 'ARCH3D.BSA', NUMBER_RECORD);
-  const palette = parsePalette(await readBlob(palF, 0, palF.size), 'ART_PAL.COL');
+  const geometryOnly = options.geometryOnly === true || options.sourceOnly === true;
+  const palette = geometryOnly ? null : parsePalette(await readBlob(palF, 0, palF.size), 'ART_PAL.COL');
 
   const worldData = options.worldData !== undefined ? options.worldData : defaultWorldData(files);
   const loc = await readLocationReplaced(maps, region, locationName, worldData);
@@ -543,16 +558,17 @@ export async function loadTown(files, options = {}) {
   };
   for (const mesh of meshes.values()) for (const p of mesh.planes) p.key = textureKeyOfPlane(p);
   for (const b of blocks) for (const t of b.rmb.groundTiles) keyFor(groundArchive, groundTileRecord(t), true);
-  const { atlas, rects } = await buildAtlas([...keyMap.values()], index, palette, loc.name);
+  const { atlas, rects } = await buildAtlas([...keyMap.values()], index, palette, loc.name, geometryOnly);
 
   // --- Emit Unity-space triangles ---
   const pos = new GrowableF32(1 << 20);
-  const uvs = new GrowableF32(1 << 19);
+  const uvs = geometryOnly ? null : new GrowableF32(1 << 19);
   function triangles(points, tex) {
-    return { tri(a, b, c, ua, ub, uc) {
+    return { geometryOnly, tri(a, b, c, ua, ub, uc) {
       points.push3(...a);
       points.push3(...b);
       points.push3(...c);
+      if (!tex) return;
       tex.push2(...ua);
       tex.push2(...ub);
       tex.push2(...uc);
@@ -579,7 +595,7 @@ export async function loadTown(files, options = {}) {
     }
     const firstTriangle = pos.n / 9;
     emitModel(inst, GATE_OPEN, sink);
-    const alt = new GrowableF32(512), altUv = new GrowableF32(512);
+    const alt = new GrowableF32(512), altUv = geometryOnly ? null : new GrowableF32(512);
     const altSink = triangles(alt, altUv);
     emitModel(inst, GATE_CLOSED, altSink);
     const triangleCount = Math.max(pos.n / 9 - firstTriangle, alt.n / 9);
@@ -591,10 +607,35 @@ export async function loadTown(files, options = {}) {
     };
     padTo(sink, pos.n / 9 - firstTriangle);
     padTo(altSink, alt.n / 9);
-    mechanisms.push({ id: `gate:${mechanisms.length}`, firstTriangle, triangleCount, alternate: alt.done(), alternateUv: altUv.done() });
+    mechanisms.push({ id: `gate:${mechanisms.length}`, firstTriangle, triangleCount, alternate: alt.done(), alternateUv: altUv?.done() });
   }
   const modelTriangles = pos.n / 9;
   const modelVertexFloats = pos.n;
+
+  // --- Spawn (Unity space) ---
+  const groundTiles = blocks.map((b) => b.rmb.groundTiles);
+  const spawnU = findSpawn(pos.a.subarray(0, modelVertexFloats), groundTiles, loc.width, loc.height, SPAWN_TIERS)
+    ?? startMarkerSpawn(blocks);
+  if (!spawnU) throw new WorldDataError(`${loc.name}: no open street found for the spawn point`);
+  const source = {
+    townId: loc.townId,
+    region: loc.regionName,
+    regionIndex: region,
+    locationIndex: loc.index,
+    mapId: loc.mapId,
+    longitude: loc.longitude,
+    latitude: loc.latitude,
+    climate: { value: climateValue, ...climate },
+    width: loc.width,
+    height: loc.height,
+    blocks: blocks.map((b) => ({ name: b.name, x: b.x, y: b.y, ...(b.rmb.replaced ? { replaced: true } : {}) })),
+    ...(loc.replaced ? { worldData: loc.replaced } : {}),
+    spawnTileRecord: spawnU.tileRecord,
+    spawnTier: spawnU.tier,
+    spawnLocal: { x: spawnU.x, z: spawnU.z },
+  };
+  // Placement readers only need the model-derived origin and block layout.
+  if (options.sourceOnly) return { source };
 
   // Ground: one quad per 6.4 m tile at GROUND_MESH_Y.
   for (const b of blocks) {
@@ -605,7 +646,7 @@ export async function loadTown(files, options = {}) {
         const x0 = b.x * BLOCK_SIZE + tx * TILE_SIZE, z0 = b.y * BLOCK_SIZE + tz * TILE_SIZE;
         const x1 = x0 + TILE_SIZE, z1 = z0 + TILE_SIZE;
         const y = GROUND_MESH_Y;
-        const c = groundTileCorners(bits).map(([s, t]) => [rect.u0 + s * rect.du, rect.v0 + t * rect.dv]);
+        const c = geometryOnly ? [] : groundTileCorners(bits).map(([s, t]) => [rect.u0 + s * rect.du, rect.v0 + t * rect.dv]);
         const sw = [x0, y, z0], se = [x1, y, z0], ne = [x1, y, z1], nw = [x0, y, z1];
         // Counter-clockwise seen from above in output space (DFU's sw,nw,ne / sw,ne,se reversed).
         sink.tri(sw, ne, nw, c[0], c[2], c[3]);
@@ -615,13 +656,8 @@ export async function loadTown(files, options = {}) {
   }
 
   const unityPositions = pos.done();
-  const uv = uvs.done();
+  const uv = uvs?.done();
 
-  // --- Spawn (Unity space) ---
-  const groundTiles = blocks.map((b) => b.rmb.groundTiles);
-  const spawnU = findSpawn(unityPositions.subarray(0, modelVertexFloats), groundTiles, loc.width, loc.height, SPAWN_TIERS)
-    ?? startMarkerSpawn(blocks);
-  if (!spawnU) throw new WorldDataError(`${loc.name}: no open street found for the spawn point`);
   // A deck spawn (the ships) stands on the model, not on the sea-level ground mesh.
   const spawnY = spawnU.tileRecord === -1
     ? deckHeight(unityPositions.subarray(0, modelVertexFloats), spawnU.x, spawnU.z, spawnU.markerY ?? Infinity) ?? 0 : 0;
@@ -648,7 +684,7 @@ export async function loadTown(files, options = {}) {
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
-  const colors = new Float32Array(positions.length).fill(1);
+  const colors = geometryOnly ? null : new Float32Array(positions.length).fill(1);
   const triangleCount = positions.length / 9;
   // Solid flats (trees, rocks, wells, lamp posts) as upright cylinders for CollisionWorld.
   const colliders = options.flatColliders === false ? null
@@ -676,23 +712,7 @@ export async function loadTown(files, options = {}) {
       firstTriangle: modelTriangles,
       triangleCount: triangleCount - modelTriangles,
     },
-    source: {
-      townId: loc.townId,
-      region: loc.regionName,
-      regionIndex: region,
-      locationIndex: loc.index,
-      mapId: loc.mapId,
-      longitude: loc.longitude,
-      latitude: loc.latitude,
-      climate: { value: climateValue, ...climate },
-      width: loc.width,
-      height: loc.height,
-      blocks: blocks.map((b) => ({ name: b.name, x: b.x, y: b.y, ...(b.rmb.replaced ? { replaced: true } : {}) })),
-      ...(loc.replaced ? { worldData: loc.replaced } : {}),
-      spawnTileRecord: spawnU.tileRecord,
-      spawnTier: spawnU.tier,
-      spawnLocal: { x: spawnU.x, z: spawnU.z },
-    },
+    source,
     stats: {
       modelInstances: instances.length,
       uniqueModels: meshes.size,

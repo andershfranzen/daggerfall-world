@@ -28,7 +28,7 @@ const SHADE_NIGHT = [0.2, 0.25, 0.42];
 export const DUNGEON_AMBIENT_RADIUS = 10;
 export const LIGHT_RADIUS = Object.freeze({ torch: 14, lantern: 16, candle: 8, 'holy candle': 10, 'holy-candle': 10, spell: 16 });
 const DARK = Object.freeze([0.012, 0.012, 0.016]);
-const UNLIT_SHADE = Object.freeze([0.62, 0.64, 0.72]);
+const UNLIT_SHADE = Object.freeze([0.64, 0.64, 0.67]);
 const TORCH_SHADE = Object.freeze([1, 0.94, 0.84]);
 const UNDERWATER = Object.freeze({ fog: [0.04, 0.16, 0.19], shade: [0.55, 0.76, 0.86], radius: 12 });
 
@@ -58,13 +58,15 @@ export function lightFor(input) {
       fogOverride: [1, water.radius], shade: [...water.shade], daylight: indoors ? 1 : daylight(minuteOfDay), light: 'underwater' }, input);
   }
   if (kind === 'dungeon') {
-    // Classic dungeons are unlit: what the player sees is what their light reaches.
+    // Keep direct light reach separate from visibility. DFU's default opening
+    // corridor still shows masonry beyond the pool of light around the player.
+    // These falloff distances are a local fit, not values from the item tables.
     // Any held light warms the view. A Candle (8 m) or Holy Candle (10 m) reaches no further than unlit sight, so
     // only its warmth shows; it must still read as lit.
     const radius = Math.max(DUNGEON_AMBIENT_RADIUS, Number(lightRadius) || 0);
     const lit = (Number(lightRadius) || 0) > 0;
     return finish({ zenith: [...DARK], horizon: [...DARK], ground: [...DARK], sunDir: null, fogScale: 1,
-      fogOverride: [radius * 0.3, radius], shade: lit ? [...TORCH_SHADE] : [...UNLIT_SHADE], daylight: 0, light: lit ? 'held' : 'ambient', radius }, input);
+      fogOverride: [radius, radius * 6], shade: lit ? [...TORCH_SHADE] : [...UNLIT_SHADE], daylight: 0, light: lit ? 'held' : 'ambient', radius }, input);
   }
   if (indoors) {
     const out = { zenith: [...base.zenith], horizon: [...base.horizon], ground: [...base.ground], sunDir: null, fogScale: 1, shade: [1, 1, 1], daylight: 1 };
@@ -136,6 +138,7 @@ export function applyLight(renderer, L) {
   renderer.sunDir = lit.sunDir ? lit.sunDir : [...a.sunDir];
   renderer.fogScale = lit.fogScale;
   renderer.fogOverride = lit.fogOverride ?? null;
+  renderer.dungeonLightRadius = lit.radius ?? 0;
   return lit;
 }
 
@@ -150,6 +153,7 @@ export function restoreLight(renderer) {
   renderer.sunDir = [...a.sunDir];
   renderer.fogScale = a.fogScale;
   renderer.fogOverride = null;
+  renderer.dungeonLightRadius = 0;
   if (renderer.shadeInGl) { renderer.shade = null; renderer.skyState = undefined; }
   delete renderer.__atmo;
 }

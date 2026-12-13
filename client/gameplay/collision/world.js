@@ -69,6 +69,7 @@ export class CollisionWorld {
     this.stamp = new Uint32Array(T);
     this.stampId = 0;
     this.cand = new Int32Array(1024);
+    this.lowerClip = new Float64Array(12); // up to four XYZ vertices after clipping against the lower plane
     this.poly = new Float64Array(16); // clipped XZ polygon scratch (x,z pairs)
   }
 
@@ -221,13 +222,12 @@ export class CollisionWorld {
     const P = this.positions;
     const { cell, ox, oz, nx, nz, walk } = this;
     const gx = Math.floor((x - ox) / cell), gz = Math.floor((z - oz) / cell);
-    const ids = [];
-    if (gx >= 0 && gz >= 0 && gx < nx && gz < nz) {
-      const c = gz * nx + gx;
-      for (let i = walk.start[c], e = walk.start[c + 1]; i < e; i++) ids.push(walk.items[i]);
-    }
-    for (let i = 0; i < walk.big.length; i++) ids.push(walk.big[i]);
-    for (const t of ids) {
+    const cellIndex = gx >= 0 && gz >= 0 && gx < nx && gz < nz ? gz * nx + gx : -1;
+    const start = cellIndex < 0 ? 0 : walk.start[cellIndex];
+    const end = cellIndex < 0 ? 0 : walk.start[cellIndex + 1];
+    // Visit the cell and then the oversized triangles directly, in index order.
+    for (let i = start; i < end + walk.big.length; i++) {
+      const t = i < end ? walk.items[i] : walk.big[i - end];
       if (this.triangleEnabled?.(t) === false) continue;
       if (triangleRange && (t < triangleRange[0] || t >= triangleRange[1])) continue;
       const o = t * 9;
@@ -291,28 +291,40 @@ export class CollisionWorld {
       poly[4] = P[o + 6]; poly[5] = P[o + 8];
       return 3;
     }
-    // Sutherland–Hodgman against y >= lo then y <= hi, on 3D points.
-    let a = [[P[o], P[o + 1], P[o + 2]], [P[o + 3], P[o + 4], P[o + 5]], [P[o + 6], P[o + 7], P[o + 8]]];
-    const cut = (input, keep, edge) => {
-      const out = [];
-      for (let i = 0; i < input.length; i++) {
-        const p = input[i], q = input[(i + 1) % input.length];
-        const pin = keep(p[1]), qin = keep(q[1]);
-        if (pin) out.push(p);
-        if (pin !== qin) {
-          const k = (edge - p[1]) / (q[1] - p[1]);
-          out.push([p[0] + (q[0] - p[0]) * k, edge, p[2] + (q[2] - p[2]) * k]);
-        }
+    // Sutherland–Hodgman in two passes. Keep the same vertex order and double
+    // precision through both cuts without allocating points for every candidate.
+    const lower = this.lowerClip;
+    let length = 0;
+    for (let i = o; i < o + 9; i += 3) {
+      const j = i === o + 6 ? o : i + 3;
+      const y = P[i + 1], nextY = P[j + 1];
+      if (y >= lo) {
+        lower[length++] = P[i];
+        lower[length++] = y;
+        lower[length++] = P[i + 2];
       }
-      return out;
-    };
-    a = cut(a, (y) => y >= lo, lo);
-    if (a.length >= 2) a = cut(a, (y) => y <= hi, hi);
-    for (let i = 0; i < a.length && i < 8; i++) {
-      poly[i * 2] = a[i][0];
-      poly[i * 2 + 1] = a[i][2];
+      if ((y >= lo) !== (nextY >= lo)) {
+        const k = (lo - y) / (nextY - y);
+        lower[length++] = P[i] + (P[j] - P[i]) * k;
+        lower[length++] = lo;
+        lower[length++] = P[i + 2] + (P[j + 2] - P[i + 2]) * k;
+      }
     }
-    return Math.min(a.length, 8);
+    let count = 0;
+    for (let i = 0; i < length; i += 3) {
+      const j = i + 3 === length ? 0 : i + 3;
+      const y = lower[i + 1], nextY = lower[j + 1];
+      if (y <= hi) {
+        poly[count++] = lower[i];
+        poly[count++] = lower[i + 2];
+      }
+      if ((y <= hi) !== (nextY <= hi)) {
+        const k = (hi - y) / (nextY - y);
+        poly[count++] = lower[i] + (lower[j] - lower[i]) * k;
+        poly[count++] = lower[i + 2] + (lower[j + 2] - lower[i + 2]) * k;
+      }
+    }
+    return count / 2;
   }
 
   /**
@@ -395,10 +407,12 @@ export class CollisionWorld {
   /** Deepest penetration at (x, z) for foot height y among `n` gathered candidates. */
   #deepest(n, x, z, y, r, prevX, prevZ) {
     const lo = y + (this.slabStep ?? this.player.step), hi = y + (this.slabHeight ?? this.player.height);
+    const minX = x - r, minZ = z - r, maxX = x + r, maxZ = z + r;
     let best = null;
     for (let i = 0; i < n; i++) {
       const t = this.cand[i];
       if (this.maxY[t] <= lo || this.minY[t] >= hi) continue;
+      if (outsideXZ(this.positions, t * 9, minX, minZ, maxX, maxZ)) continue;
       const m = this.#clip(t, lo, hi);
       if (m === 0) continue;
       const c = this.#contact(m, x, z, r, prevX, prevZ);
@@ -423,10 +437,12 @@ export class CollisionWorld {
   /** True when the segment a→b crosses an obstacle outline at foot height y (anti-tunnelling). */
   #crosses(n, ax, az, bx, bz, y) {
     const lo = y + (this.slabStep ?? this.player.step), hi = y + (this.slabHeight ?? this.player.height);
+    const minX = Math.min(ax, bx), minZ = Math.min(az, bz), maxX = Math.max(ax, bx), maxZ = Math.max(az, bz);
     const poly = this.poly;
     for (let i = 0; i < n; i++) {
       const t = this.cand[i];
       if (this.maxY[t] <= lo || this.minY[t] >= hi) continue;
+      if (outsideXZ(this.positions, t * 9, minX, minZ, maxX, maxZ)) continue;
       const m = this.#clip(t, lo, hi);
       if (m < 2) continue;
       if (m >= 3 && pointInPoly(poly, m, ax, az)) continue; // escaping from inside a footprint is allowed
@@ -550,9 +566,10 @@ export class CollisionWorld {
         let ty = fly ? y : this.#movementHeight(tx, tz, y, state.waterWalk);
         if (ty === null) { blocked = true; break; }
         let floorless = false;
-        for (let it = 0; it < 4; it++) {
-          const c = this.#stepContact(n, tx, tz, ty, r, cx, cz, y);
-          if (!c || c.depth <= 1e-5) break;
+        // Each push changes the target. Reuse its last contact for the final
+        // penetration check, including when there was no push at all.
+        let c = this.#stepContact(n, tx, tz, ty, r, cx, cz, y);
+        for (let it = 0; it < 4 && c && c.depth > 1e-5; it++) {
           tx += c.nx * (c.depth + 1e-4);
           tz += c.nz * (c.depth + 1e-4);
           blocked = true;
@@ -561,10 +578,10 @@ export class CollisionWorld {
           const h = fly ? y : this.#movementHeight(tx, tz, y, state.waterWalk);
           if (h === null) { floorless = true; break; }
           ty = h;
+          c = this.#stepContact(n, tx, tz, ty, r, cx, cz, y);
         }
         if (floorless) { blocked = true; break; }
-        const np = this.#stepContact(n, tx, tz, ty, r, cx, cz, y);
-        const npen = np ? Math.max(0, np.depth) : 0;
+        const npen = c ? Math.max(0, c.depth) : 0;
         if (npen > Math.max(TOL, pen + 1e-6) || this.#crosses(n, cx, cz, tx, tz, y)) {
           blocked = true;
           break;
@@ -654,6 +671,15 @@ function clampOut(t, c, lo, hi) {
   if (t < lo) return Math.max(t, Math.min(c, lo));
   if (t > hi) return Math.min(t, Math.max(c, hi));
   return t;
+}
+
+// A slab cut cannot extend beyond the original triangle. Reject it only when
+// all three vertices lie strictly beyond the same side of the query rectangle.
+function outsideXZ(p, i, minX, minZ, maxX, maxZ) {
+  return (p[i] < minX && p[i + 3] < minX && p[i + 6] < minX)
+    || (p[i] > maxX && p[i + 3] > maxX && p[i + 6] > maxX)
+    || (p[i + 2] < minZ && p[i + 5] < minZ && p[i + 8] < minZ)
+    || (p[i + 2] > maxZ && p[i + 5] > maxZ && p[i + 8] > maxZ);
 }
 
 function pointInPoly(poly, n, x, z) {

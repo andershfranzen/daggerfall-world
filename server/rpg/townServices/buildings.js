@@ -70,7 +70,7 @@ export function housesFromPortals(portals) {
  * rejects with a readable reason. Archives are opened once and reused; the decoded town mesh
  * is dropped as soon as its spawn origin is known.
  */
-export function arena2ServiceLoader(dataPath, worldData = null) {
+export function arena2ServiceLoader(dataPath, worldData = null, geometry) {
   let files = null;
   let data = null;
   return async (location) => {
@@ -79,10 +79,11 @@ export function arena2ServiceLoader(dataPath, worldData = null) {
     if (!town) throw new Error(`${location} is not a town`);
     files ??= await arena2Files(dataPath);
     data ??= await openWorldData(files, { worldData });
-    const t = await loadTown(files, { ...town, worldData });
-    const spawnLocal = t.source.spawnLocal;
-    const regionIndex = t.source.regionIndex;
-    const portals = await locationPortals(data, { region: regionIndex, location: t.source.locationIndex }, spawnLocal);
+    const source = geometry ? await geometry.source(location)
+      : (await loadTown(files, { ...town, worldData, sourceOnly: true })).source;
+    const spawnLocal = source.spawnLocal;
+    const regionIndex = source.regionIndex;
+    const portals = await locationPortals(data, { region: regionIndex, location: source.locationIndex }, spawnLocal);
     data.rmb?.clear?.(); // per-town block cache; meshes stay cached in data.lib
     return {
       counters: countersFromPortals(portals), source: `ARENA2 ${REGION_NAMES[regionIndex]}/${portals.name}`,

@@ -2,13 +2,13 @@
 
 Daggerfall World hosts **one shared Iliac Bay world** — there are **no shards, realms, or isolated channels**. Every player who enters Daggerfall, Wayrest, Sentinel, a tavern interior, a dungeon, or a wilderness pixel inhabits the same continuous world with one economy, one social graph, and one live map (`/api/world-map`).
 
-This document describes the vertical and horizontal scaling infrastructure implemented in `server/scale/`, the updated capacity and chat limits, real 500-player AOI benchmark measurements, and the exact minimal hooks to wire these modules into `server/game.js` during integration.
+## What runs today
 
-> **What the live server runs (reviewed 2026-11-25 against the real ARENA2 files).**
-> - **Running:** `server/scale/spatial-grid.js` only, through `createSceneSpatialIndex` in `server/game.js` `broadcastState()`. It activates per presence scene once more than `aoiThreshold` (64) visible players share it, and keeps `maxVisiblePeers` (64) per viewer within `aoiRadius` (128 m). Until this review, the live wiring crashed the whole process the first time a culled scene had a stale entry (a leave, a scene change or a loading screen): `game.js` called `grid.ids()`, which `SpatialGrid` did not have. Before the fix, every server with more than 64 players in one scene went down. 100 real-data players in Privateer's Hold reproduced it.
-> - **Priority tier as wired:** party members and the partner of a pending or open trade (`services.tradePartnerOf`, `server/rpg/social.js`). Until this review only party members were wired. There is no player-versus-player melee, so there are no duel or combat partners to wire. `isPriority` is unused. The `rpg` peer list (`server/rpg/runtime.js`, nearest 64 in a crowd) uses the same two priorities.
-> - **Not running:** `server/scale/zone-router.js` and `server/scale/world-bus.js` (including `createPostgresBus`). Only their tests import them. `server/main.js` never creates a bus or a router, so `cfg.worldBus` is always `null`. The live world is one Node process. Sections 2.2, 2.3 and 4 below describe unintegrated code.
-> - The 500-player figure in section 3 times `SpatialGrid` alone in a unit test. It is not a server measurement. For measured server capacity with the real files, see `docs/server-capacity-report.md`.
+The game uses one authoritative Node.js simulation. The [capacity measurements](performance-validation.md) cover the complete movement and snapshot path. The historical 500-player benchmark in section 3 only exercises the spatial grid.
+
+- `server/scale/visibility.js` groups players by presence scene once per snapshot. Movement and RPG appearance share a viewer's list. Above 64 visible occupants, a grid and a bounded heap select up to 64 peers within 128 metres by default. Party members and trade partners have priority beyond that radius. The grid expires with the frame. A crowded cell can still require scanning every candidate for every viewer.
+- Geometry jobs use `server/scale/zone-router.js` to prefer a worker with the same region or wilderness sector. Idle workers take work from busy regions. The pool never owns a character, socket or live mechanism.
+- The authoritative worker handoff and world bus below remain design options. Running multiple game servers against the same database would split live state.
 
 ---
 
@@ -17,11 +17,11 @@ This document describes the vertical and horizontal scaling infrastructure imple
 Scaling a single shared world to hundreds or thousands of concurrent players requires two complementary layers:
 
 1. **Vertical Scaling (Packed Cities) — `server/scale/spatial-grid.js`**
-   - Eliminates worst-case $O(N^2)$ peer visibility and snapshot fan-out when hundreds of players gather in a single town plaza.
-   - Replaces full-scene peer iteration with an $O(1)$-cell 2D spatial hash grid and deterministic Area-of-Interest (AOI) culling capped at a configurable peer budget (`maxVisiblePeers = 64` by default).
-   - Preserves gameplay-critical relationships via a strict priority tier: party members and active trade/duel/combat partners in the same scene are **always** visible regardless of distance or crowd cap.
+   - Bounds the number of ordinary peers sent to each viewer with a spatial hash grid and deterministic area-of-interest (AOI) culling. The default budget is 64.
+   - Includes party members and active trade partners in the same scene even outside the radius or above the cap. Players who are still loading stay hidden.
+   - In a packed plaza, each viewer may still need to examine every candidate.
 
-2. **Horizontal Scaling (Multi-Core / Multi-Host Single World) — `server/scale/zone-router.js` + `server/scale/world-bus.js`**
+2. **Proposed multi-host simulation using `server/scale/zone-router.js` and `server/scale/world-bus.js`**
    - Partitions Iliac Bay **geographically by region and wilderness/sea sector**, never by player shard.
    - Deterministic Rendezvous (Highest Random Weight) hashing ensures every worker and gateway maps any location to the **exact same authoritative worker**.
    - Entering a building, tavern, or regional dungeon stays co-located on the exterior town's worker — zero cross-worker handoffs for indoor transitions.
@@ -64,7 +64,7 @@ Scaling a single shared world to hundreds or thousands of concurrent players req
 - **O(1) movement updates:** `grid.upsert(entity, x, z)` checks if the entity crossed a cell boundary; intra-cell movement updates coordinates in place without mutating cell buckets.
 - **Deterministic priority ordering (`grid.query(viewer, opts)`):**
   1. **Priority tier:** Any peer in `priorityIds` (party members, active trade partners, duel/combat targets) or matched by `isPriority(peer, viewer)` is included first, sorted by `(distSq, id)` ascending — even if beyond `viewRadius` or when the crowd cap is reached.
-  2. **Nearby crowd:** Scans only grid cells intersecting `[vx - viewRadius, vx + viewRadius] × [vz - viewRadius, vz + viewRadius]`, filters by `distSq <= viewRadius^2`, sorts by `(distSq, id)` ascending, and fills remaining slots up to `maxVisiblePeers`.
+  2. **Nearby crowd:** Scans only grid cells intersecting `[vx - viewRadius, vx + viewRadius] × [vz - viewRadius, vz + viewRadius]`, filters by `distSq <= viewRadius^2`, retains the nearest candidates in a bounded heap, then sorts the retained set by distance and ID.
   3. **Arrival privacy:** Peers with `arriving === true` are excluded automatically unless `includeArriving: true`.
 
 ### 2.2 Deterministic Zone Router (`server/scale/zone-router.js`)
@@ -125,45 +125,12 @@ Measured via `node --test test/scalability-single-world.test.mjs` (Node.js on Ap
 | Max visible peers returned | **64** | 64 (party members guaranteed) |
 | Active spatial grid cells | **263** | 32 m × 32 m cells |
 
-Without spatial AOI culling, 500 players in one city produces $500 \times 499 = 249{,}500$ peer evaluations per snapshot (12.5 Hz → >3.1 million peer pairs/sec). With `SpatialGrid`, peer fan-out is bounded to $500 \times 57.4 \approx 28{,}700$ pairs (~8.7× fewer serialized peers per snapshot, and $O(N \cdot K)$ scaling as cities grow beyond 500 players).
+The grid returned about 28,700 viewer–peer pairs in this sample, down from 249,500 for a complete roster. This measures the reduction in output size. The test excluded serialization, sockets, NPCs, persistence and simulation work.
 
 ---
 
-## 4. Minimal Integration Hooks for `server/game.js`
+## 4. Geographic distribution
 
-When the integration owner wires `server/scale/*` into `server/game.js`, only five small touchpoints are needed:
+Using the profiler's eight towns and eight players per town, the default router assigned 56 and 8 players across two worker IDs. Four IDs received 32, 8, 0 and 24 players. With eight IDs the four added workers received none in this sample. The two Daggerfall locations share a region key. A single crowded town always maps to one owner. These are deterministic assignments for string IDs starting at `0`, not measurements of worker throughput.
 
-1. **Server options (`createGameServer(options)`):**
-   - Accept optional `spatial: { cellSize, viewRadius, maxVisiblePeers }`, `zoneRouter`, and `worldBus` on `options`.
-   - Instantiate `const spatialIndex = createSceneSpatialIndex(cfg.spatial);`.
-
-2. **Spatial index maintenance (`tick()`, `admit()`, `leave()`):**
-   - On `admit(p)` and whenever `p.moving` or scene changes in `tick()`: `spatialIndex.upsert(sceneOf(p), p)`.
-   - On `leave(p)`: `spatialIndex.remove(p)`.
-
-3. **AOI-culled `broadcastState()` (`server/game.js:320-369`):**
-   - For each viewer `p` in `group`:
-     - Build `priorityIds` from `services.partyOf?.(p)?.memberIds` plus any active trade/duel/combat partner ids.
-     - Replace the full-group `local` slice with:
-       ```js
-       const visible = spatialIndex.query(scene, p, { priorityIds, includeSelf: true });
-       const mine = visible.map(publicOf);
-       ```
-     - Existing `deltaData()` logic works unchanged: peers moving out of `viewRadius` or crowd budget are automatically emitted in `gone`, and peers entering are emitted in `players`.
-
-4. **Unified `/api/world-map` (`server/game.js:218`):**
-   - Pass `worldBus` as the 6th argument to `handlePublicWorldMap`:
-     ```js
-     if (path === PUBLIC_MAP_PATH) {
-       return handlePublicWorldMap(req, res, players, services.travel, services.sailing, cfg.worldBus);
-     }
-     ```
-   - In `start()`, if `cfg.worldBus` is configured, start periodic presence publishing:
-     ```js
-     cfg.worldBus?.startHeartbeat(() => publicWorldMap(players.values(), services.travel?.lookup, Date.now(), services.sailing));
-     ```
-   - In `close()`, call `await cfg.worldBus?.close()`.
-
-5. **Cross-worker chat & travel handoff (`handleChat`, `server/rpg/social.js`, `travel.go`):**
-   - When `cfg.worldBus` is present, subscribe `cfg.worldBus.onChat(...)` to deliver remote `global`, `region`, `party`, and `whisper` messages to matching local players, and call `cfg.worldBus.publishChat(...)` when a local player sends on those channels.
-   - On `travel.go` or overland sector crossing, check `cfg.zoneRouter.needsHandoff(workerId, targetLocation)`. If `required === true`, persist the character, call `cfg.worldBus.issueHandoff(...)`, and send `{ type: 'handoff', url: handoff.toWorker.url, token: issued.token, location: targetLocation }` to the client so it seamlessly reconnects to the owning worker without dropping its session.
+Keep the one simulation until a distributed prototype proves exclusive ownership during transfers, atomic cross-region trades, reconnect and crash recovery, and consistent nearby presence across map boundaries. Measure load by active players and tick cost per region before choosing boundaries. Region affinity with spillover is already safe for stateless geometry work.

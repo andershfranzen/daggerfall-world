@@ -47,6 +47,7 @@ export const EXTRA_SPELL_POINTS = 75; // ExtraSpellPts maxIncrease
 export const EXTRA_SPELL_RANGE = 18; // ExtraSpellPts.nearbyRadius
 export const BAD_REACTION_RANGE = 8; // BadReactionsFrom.nearbyRange
 export const BAD_REACTION_TO_HIT = -5; // BadReactionsFrom.decreaseHitChanceValue
+const SKILL_BONUS = 15; // EnhancesSkill
 const SEASONS = ['Winter', 'Spring', 'Summer', 'Fall'];
 /** ImprovesTalents params -> career advantage keys. */
 export const TALENTS = Object.freeze(['acuteHearing', 'athleticism', 'adrenalineRush']);
@@ -123,8 +124,14 @@ export function installPowers(ctx, { services, rng, say, itemOf, useCharge, spel
   const equippedIds = (p) => new Set(Object.values(p.rpg?.equipment ?? {}).filter(Boolean));
   /** Equipped enchanted items still holding charges (DFU only runs payloads for unbroken equipped items). */
   const equippedMagic = (p) => {
-    const ids = equippedIds(p);
-    return (p.rpg?.inventory ?? []).filter((i) => i && ids.has(i.id) && enchanted(i) && i.condition > 0);
+    let ids;
+    const worn = [];
+    for (const it of p.rpg?.inventory ?? []) {
+      if (!enchanted(it) || !(it.condition > 0)) continue;
+      ids ??= equippedIds(p);
+      if (ids.has(it.id)) worn.push(it);
+    }
+    return worn;
   };
   const specialsOf = (it) => it.magic.enchantments.filter((e) => e.type === 26).map((e) => e.param);
   const wearsSpecial = (p, param) => equippedMagic(p).some((it) => specialsOf(it).includes(param));
@@ -147,7 +154,7 @@ export function installPowers(ctx, { services, rng, say, itemOf, useCharge, spel
           case 12: strengthens = true; break;
           case 24: weakens = true; break;
           case 7: out.weightAllowance = Math.max(out.weightAllowance, allowanceMultiplier(e.param)); break;
-          case 10: out.skills[e.param] = (out.skills[e.param] ?? 0) + 15; break;
+          case 10: out.skills[e.param] = (out.skills[e.param] ?? 0) + SKILL_BONUS; break;
           case 4: if (it.equipped === 'rightHand') out.potentVs.push(e.param); break;
           case 20: if (it.equipped === 'rightHand') out.lowDamageVs.push(e.param); break;
           case 9: out.absorbSpells = true; break;
@@ -186,7 +193,15 @@ export function installPowers(ctx, { services, rng, say, itemOf, useCharge, spel
 
   function enchantmentSkillModifier(p, name) {
     const idx = SKILLS.indexOf(name);
-    return idx < 0 ? 0 : enchantmentModifiers(p).skills[idx] ?? 0;
+    if (idx < 0) return 0;
+    // Movement asks for four skills per step. Skip building all the other modifier lists.
+    let bonus = 0;
+    for (const it of equippedMagic(p)) {
+      for (const e of it.magic.enchantments) {
+        if (e.type === 10 && String(e.param) === String(idx)) bonus += SKILL_BONUS;
+      }
+    }
+    return bonus;
   }
 
   const wearsArtifact = (p, key) => equippedMagic(p).some((it) => it.magic.artifact === key);

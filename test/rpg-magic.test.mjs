@@ -953,6 +953,17 @@ test('operator SPELLS.STD (local only)', { skip: !existsSync(REAL) && 'no local 
   const effectCounts = Object.groupBy(EFFECTS.values(), (t) => t.support);
   assert.deepEqual(Object.fromEntries(Object.entries(effectCounts).map(([support, list]) => [support, list.length])),
     { tracked: 40, applied: 51 });
+  // The standalone DFU cost formula throws for this hidden record. Check
+  // the local safety guard through the service without assigning a DOS cost.
+  const hidden = cat.spells.get('std:79');
+  assert.equal(hidden.hidden, true);
+  assert.equal(hidden.classic.effects[1].magnitudePerLevel, 0);
+  const w = world({ magicOpts: { spellsStd: readFileSync(REAL) } });
+  const player = w.add(1, 'Ana');
+  assert.ok(!w.events(1, 'spellCatalogue')[0].spells.some(s => s.id === hidden.id));
+  fails(w.rt.act(player, 'magic.learn', { spellId: hidden.id }), /No such spell/);
+  const charge = w.rt.ctx.services.heldSpellCharge(player, hidden.index);
+  assert.ok(Number.isSafeInteger(charge) && charge >= 0);
   const lyc = cat.spells.get('std:92');
   assert.equal(lyc.name, 'Lycanthropy');
   assert.equal(lyc.support, 'full');

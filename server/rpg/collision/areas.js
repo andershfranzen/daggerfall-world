@@ -1,5 +1,5 @@
 // Cache of collision worlds keyed by location id. Only occupied and recently used areas stay
-// in memory; loads run one at a time so a burst of travel cannot pile up several towns'
+// in memory; load concurrency is limited so a burst of travel cannot pile up many towns'
 // worth of decoding at once.
 //
 // An area is one of:
@@ -12,6 +12,7 @@
 // await: they ask for the area, get its current state, and the load completes later.
 
 export const AREA_DEFAULTS = Object.freeze({
+  concurrency: 1,
   maxAreas: 4, // ready/fallback areas kept, occupied ones never evicted
   idleMs: 10 * 60_000, // unoccupied areas older than this are dropped
   loadTimeoutMs: 60_000,
@@ -29,12 +30,14 @@ export class AreaCache {
    */
   constructor({ load, fallback, onSettled = () => {}, now = () => Date.now(), ...opts }) {
     this.cfg = { ...AREA_DEFAULTS, ...opts };
+    if (!Number.isInteger(this.cfg.concurrency) || this.cfg.concurrency < 1) throw new RangeError('invalid area load concurrency');
     this.loadFn = load;
     this.fallbackFn = fallback;
     this.onSettled = onSettled;
     this.now = now;
     this.areas = new Map(); // location -> area
-    this.queue = Promise.resolve();
+    this.active = 0;
+    this.queue = [];
     this.generation = 0;
   }
 
@@ -42,7 +45,7 @@ export class AreaCache {
   get(location) {
     let a = this.areas.get(location);
     if (!a || (a.status === 'unavailable' && this.now() - a.settledAt >= this.cfg.retryUnavailableMs)) {
-      a = { location, status: 'loading', world: null, source: null, reason: null, usedAt: this.now(), settledAt: 0, gen: ++this.generation };
+      a = { location, queuedAt: this.now(), status: 'loading', world: null, source: null, reason: null, usedAt: this.now(), settledAt: 0, gen: ++this.generation };
       this.areas.set(location, a);
       a.promise = this.#start(a);
     }
@@ -64,13 +67,14 @@ export class AreaCache {
   #start(a) {
     const run = async () => {
       if (this.areas.get(a.location) !== a) return; // evicted while queued
+      a.startedAt = this.now();
+      a.queueMs = a.startedAt - a.queuedAt;
       let timer;
       try {
         const res = await Promise.race([
           this.loadFn(a.location),
           new Promise((_, rej) => {
             timer = setTimeout(() => rej(new Error(`loading took longer than ${Math.round(this.cfg.loadTimeoutMs / 1000)} s`)), this.cfg.loadTimeoutMs);
-            timer.unref?.();
           }),
         ]);
         if (!res || !res.world) throw new Error('loader returned no geometry');
@@ -83,9 +87,16 @@ export class AreaCache {
         clearTimeout(timer);
       }
     };
-    const p = this.queue.then(run, run);
-    this.queue = p.catch(() => {});
-    return p;
+    return new Promise((resolve, reject) => {
+      this.queue.push(() => {
+        this.active++;
+        Promise.resolve().then(run).then(resolve, reject).finally(() => {
+          this.active--;
+          this.queue.shift()?.();
+        });
+      });
+      if (this.active < this.cfg.concurrency) this.queue.shift()();
+    });
   }
 
   #settle(a, status, world, source, reason) {
@@ -95,6 +106,7 @@ export class AreaCache {
     a.source = source;
     a.reason = reason;
     a.settledAt = this.now();
+    a.loadMs = a.settledAt - a.startedAt;
     try {
       this.onSettled(a);
     } catch {}

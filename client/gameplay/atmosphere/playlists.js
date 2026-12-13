@@ -243,12 +243,17 @@ export const FALL_DAMAGE_M = 5;
 export function clipsForEvent(ev, { selfId = null, rand = Math.random } = {}) {
   if (!ev || typeof ev !== 'object') return [];
   const me = (id) => id !== undefined && id !== null && selfId !== null && String(id) === String(selfId);
+  if ((ev.kind === 'miss' || ev.kind === 'monsterAttack') && (ev.defense === 'block' || ev.defense === 'parry')
+    && (me(ev.playerId) || me(ev.targetId) || me(ev.targetPlayerId))) {
+    return [{ clip: CLIP.Parry1 + (Math.floor(rand() * 9) % 9), self: true }];
+  }
   switch (ev.kind) {
     case 'swing': {
       const pool = [CLIP.SwingLowPitch, CLIP.SwingMediumPitch, CLIP.SwingMediumPitch2, CLIP.SwingHighPitch];
       return [{ clip: pool[Math.floor(rand() * pool.length) % pool.length], self: me(ev.playerId) }];
     }
     case 'hit': case 'damage':
+      if (ev.absorbed) return [];
       return [{ clip: CLIP.Hit1 + (Math.floor(rand() * 5) % 5), self: me(ev.playerId) || me(ev.targetId) }];
     case 'parry': case 'block':
       return [{ clip: CLIP.Parry1 + (Math.floor(rand() * 9) % 9), self: true }];

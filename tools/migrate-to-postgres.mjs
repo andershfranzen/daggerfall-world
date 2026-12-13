@@ -40,7 +40,7 @@ function readGameSqlite(dbPath) {
       ? db.prepare('SELECT id, token_hash, name, x, z, yaw, created_at, last_seen, rpg FROM players ORDER BY id').all()
       : [];
     const accountCharacters = hasTable(db, 'account_characters')
-      ? db.prepare('SELECT account_id, player_id, username, linked_at FROM account_characters ORDER BY account_id').all()
+      ? db.prepare('SELECT * FROM account_characters ORDER BY account_id').all()
       : [];
     const worldState = hasTable(db, 'world_state')
       ? db.prepare('SELECT key, value, updated_at FROM world_state ORDER BY key').all()
@@ -88,6 +88,16 @@ function readGameSqlite(dbPath) {
       player_id: Number(a.player_id),
       username: a.username,
       linked_at: Number(a.linked_at),
+      slot: a.slot ?? 1,
+      display_name: a.display_name ?? '',
+      display_name_key: a.display_name_key ?? '',
+      grandfathered: Boolean(a.grandfathered ?? true),
+      status: a.status ?? 'active',
+      draft: Boolean(a.draft),
+      last_played_at: a.last_played_at ?? null,
+      last_selected: Boolean(a.last_selected ?? true),
+      archived_at: a.archived_at ?? null,
+      purge_after: a.purge_after ?? null,
     }));
 
     const validatedWorld = worldState.map((w) => {
@@ -329,13 +339,19 @@ export async function migrateSqliteToPostgres(options = {}) {
         }
         for (const a of gameData.accountCharacters) {
           await client.query(
-            `INSERT INTO account_characters (account_id, player_id, username, linked_at)
-             VALUES ($1, $2, $3, $4)
-             ON CONFLICT (account_id) DO UPDATE SET
-               player_id = EXCLUDED.player_id,
-               username = EXCLUDED.username,
-               linked_at = EXCLUDED.linked_at`,
-            [a.account_id, a.player_id, a.username, a.linked_at],
+            `INSERT INTO account_characters (account_id, player_id, username, linked_at, slot,
+               display_name, display_name_key, grandfathered, status, draft, last_played_at,
+               last_selected, archived_at, purge_after)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+             ON CONFLICT (player_id) DO UPDATE SET
+               account_id = EXCLUDED.account_id, username = EXCLUDED.username,
+               linked_at = EXCLUDED.linked_at, slot = EXCLUDED.slot,
+               display_name = EXCLUDED.display_name, display_name_key = EXCLUDED.display_name_key,
+               grandfathered = EXCLUDED.grandfathered, status = EXCLUDED.status, draft = EXCLUDED.draft,
+               last_played_at = EXCLUDED.last_played_at, last_selected = EXCLUDED.last_selected,
+               archived_at = EXCLUDED.archived_at, purge_after = EXCLUDED.purge_after`,
+            [a.account_id, a.player_id, a.username, a.linked_at, a.slot, a.display_name, a.display_name_key,
+              a.grandfathered, a.status, a.draft, a.last_played_at, a.last_selected, a.archived_at, a.purge_after],
           );
         }
         for (const w of gameData.worldState) {

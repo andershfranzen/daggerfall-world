@@ -413,12 +413,14 @@ export function createHiscoresEngine(options = {}) {
     return (now() - cache.cachedAt) >= ttlMs;
   }
 
-  function buildIndex(snapshot, cachedAt) {
+  async function buildIndex(snapshot, cachedAt) {
     const rawCharacters = Array.isArray(snapshot?.characters) ? snapshot.characters : [];
     const rawOrders = Array.isArray(snapshot?.orders) ? snapshot.orders : [];
 
     const characters = [];
+    let processed = 0;
     for (const raw of rawCharacters) {
+      if (++processed % 256 === 0) await new Promise(resolve => setImmediate(resolve));
       const projected = projectCharacterFn(raw);
       if (projected) characters.push(projected);
     }
@@ -447,54 +449,6 @@ export function createHiscoresEngine(options = {}) {
     }
 
     const boards = new Map();
-    for (const boardDef of catalog.allCharacterBoards) {
-      const resolved = resolveBoardFn(boardDef.id) ?? boardDef;
-      const scored = [];
-      for (const rec of characters) {
-        const res = scoreForBoardFn(rec, resolved);
-        if (!res || res.eligible === false) continue;
-        if (typeof res.score !== 'number' || !Number.isFinite(res.score)) continue;
-        scored.push({
-          record: rec,
-          playerId: rec.playerId,
-          score: res.score,
-          secondary: Number.isFinite(res.secondary) ? res.secondary : 0,
-          milestoneAt: toFiniteNumber(res.milestoneAt ?? rec.milestoneAt, 0),
-          meta: res.meta ?? null,
-        });
-      }
-
-      scored.sort(compareRankedEntries);
-
-      const entries = scored.map((item, idx) => {
-        const globalRank = idx + 1;
-        const idKey = String(item.playerId);
-        const rankMap = playerRanks.get(idKey);
-        if (rankMap) rankMap.set(resolved.id, globalRank);
-
-        const rec = item.record;
-        return {
-          rank: globalRank,
-          globalRank,
-          playerId: rec.playerId,
-          name: rec.name,
-          className: rec.className,
-          race: rec.race,
-          level: rec.level,
-          totalSkill: rec.totalSkill,
-          order: rec.order ?? null,
-          orderTag: rec.order?.tag ?? rec.orderTag ?? null,
-          score: item.score,
-          secondary: item.secondary,
-          milestoneAt: item.milestoneAt,
-          updatedAt: rec.updatedAt,
-          ...(item.meta ? item.meta : {}),
-        };
-      });
-
-      boards.set(resolved.id, { def: resolved, entries });
-    }
-
     const ordersBySort = new Map();
     for (const sortKey of Object.keys(ORDER_SORTS)) {
       const sorted = [...orders].sort(compareOrders(sortKey));
@@ -522,6 +476,76 @@ export function createHiscoresEngine(options = {}) {
     };
   }
 
+  function rankBoard({ boards, characters, playerRanks }, resolved) {
+    if (boards.has(resolved.id)) return boards.get(resolved.id);
+    const scored = [];
+    for (const rec of characters) {
+      const res = scoreForBoardFn(rec, resolved);
+      if (!res || res.eligible === false) continue;
+      if (typeof res.score !== 'number' || !Number.isFinite(res.score)) continue;
+      scored.push({
+        record: rec,
+        playerId: rec.playerId,
+        score: res.score,
+        secondary: Number.isFinite(res.secondary) ? res.secondary : 0,
+        milestoneAt: toFiniteNumber(res.milestoneAt ?? rec.milestoneAt, 0),
+        meta: res.meta ?? null,
+      });
+    }
+
+    scored.sort(compareRankedEntries);
+
+    const entries = scored.map((item, idx) => {
+      const globalRank = idx + 1;
+      const idKey = String(item.playerId);
+      const rankMap = playerRanks.get(idKey);
+      if (rankMap) rankMap.set(resolved.id, globalRank);
+
+      const rec = item.record;
+      return {
+        rank: globalRank,
+        globalRank,
+        playerId: rec.playerId,
+        name: rec.name,
+        className: rec.className,
+        race: rec.race,
+        level: rec.level,
+        totalSkill: rec.totalSkill,
+        order: rec.order ?? null,
+        orderTag: rec.order?.tag ?? rec.orderTag ?? null,
+        score: item.score,
+        secondary: item.secondary,
+        milestoneAt: item.milestoneAt,
+        updatedAt: rec.updatedAt,
+        ...(item.meta ? item.meta : {}),
+      };
+    });
+
+    const bucket = { def: resolved, entries };
+    boards.set(resolved.id, bucket);
+    return bucket;
+  }
+
+  // Profiles need every rank. Share this work and yield between boards so a
+  // profile lookup cannot hold the simulation for the entire catalogue.
+  async function profileIndex(names) {
+    for (;;) {
+      const state = await ensureFresh();
+      if (names.some(name => !findRecord(state, name))) return state;
+      state.ranking ??= (async () => {
+        for (const def of catalog.allCharacterBoards) {
+          if (state !== cache || dirty) return;
+          const resolved = resolveBoardFn(def.id) ?? def;
+          if (state.boards.has(resolved.id)) continue;
+          rankBoard(state, resolved);
+          await new Promise(resolve => setImmediate(resolve));
+        }
+      })();
+      await state.ranking;
+      if (state === cache && !dirty) return state;
+    }
+  }
+
   async function refresh({ force = false } = {}) {
     if (!force && !isStale()) {
       return getStats();
@@ -536,7 +560,7 @@ export function createHiscoresEngine(options = {}) {
       try {
         const snapshot = await snapshotLoader();
         const cachedAt = now();
-        cache = buildIndex(snapshot, cachedAt);
+        cache = await buildIndex(snapshot, cachedAt);
         refreshCount += 1;
         dirty = invalidationEpoch !== startEpoch;
         return getStats();
@@ -550,7 +574,7 @@ export function createHiscoresEngine(options = {}) {
 
   async function ensureFresh() {
     if (isStale()) {
-      await refresh({ force: true });
+      do { await refresh({ force: true }); } while (dirty);
     }
     return cache;
   }
@@ -640,47 +664,7 @@ export function createHiscoresEngine(options = {}) {
     }
 
     const state = await ensureFresh();
-    let boardBucket = state.boards.get(resolved.id);
-
-    // Support custom injected boards that weren't in the default catalog
-    if (!boardBucket) {
-      const scored = [];
-      for (const rec of state.characters) {
-        const res = scoreForBoardFn(rec, resolved);
-        if (!res || res.eligible === false) continue;
-        if (typeof res.score !== 'number' || !Number.isFinite(res.score)) continue;
-        scored.push({
-          record: rec,
-          playerId: rec.playerId,
-          score: res.score,
-          secondary: Number.isFinite(res.secondary) ? res.secondary : 0,
-          milestoneAt: toFiniteNumber(res.milestoneAt ?? rec.milestoneAt, 0),
-          meta: res.meta ?? null,
-        });
-      }
-      scored.sort(compareRankedEntries);
-      boardBucket = {
-        def: resolved,
-        entries: scored.map((item, idx) => ({
-          rank: idx + 1,
-          globalRank: idx + 1,
-          playerId: item.record.playerId,
-          name: item.record.name,
-          className: item.record.className,
-          race: item.record.race,
-          level: item.record.level,
-          totalSkill: item.record.totalSkill,
-          order: item.record.order ?? null,
-          orderTag: item.record.order?.tag ?? item.record.orderTag ?? null,
-          score: item.score,
-          secondary: item.secondary,
-          milestoneAt: item.milestoneAt,
-          updatedAt: item.record.updatedAt,
-          ...(item.meta ? item.meta : {}),
-        })),
-      };
-      state.boards.set(resolved.id, boardBucket);
-    }
+    const boardBucket = rankBoard(state, resolved);
 
     const normClass = typeof className === 'string' ? className.trim() : '';
     const normRace = typeof race === 'string' ? race.trim() : '';
@@ -827,14 +811,14 @@ export function createHiscoresEngine(options = {}) {
   }
 
   async function getPlayer(nameOrId) {
-    const state = await ensureFresh();
+    const state = await profileIndex([nameOrId]);
     const rec = findRecord(state, nameOrId);
     if (!rec) return null;
     return buildPlayerProfile(state, rec);
   }
 
   async function comparePlayers(nameA, nameB) {
-    const state = await ensureFresh();
+    const state = await profileIndex([nameA, nameB]);
     const recA = findRecord(state, nameA);
     const recB = findRecord(state, nameB);
 

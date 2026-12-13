@@ -205,6 +205,9 @@ describe('[live] full "Play Daggerfall" two-player multiplayer loop + restart pe
         name: 'combat',
         // Keep the classic Rat encounter close enough to reach quickly via real WS movement.
         install: (ctx) => f.install(ctx, {
+          // This route needs a Warrior hit for the skill and repair checks.
+          // Keep the encounter reproducible regardless of the number of AI ticks.
+          random: () => 0.1,
           demoPath: [{ x: 2, z: -10, monsters: [0] }],
         }),
       };
@@ -315,44 +318,36 @@ describe('[live] full "Play Daggerfall" two-player multiplayer loop + restart pe
     const rat = snap.entities.find((e) => e.kind === 'monster' && !e.dead);
     assert.ok(rat, 'seeded Rat exists');
 
-    // Walk both players within melee range of the Rat over real WebSocket input.
-    await Promise.all([
-      walkTo(warrior, rat.x, rat.z + 1.1, 1.8),
-      walkTo(mage, rat.x + 0.9, rat.z + 1.1, 2.0),
-    ]);
-
     assert.equal((await warrior.act('combat.ready', { ready: true })).ok, true);
     assert.equal((await mage.act('combat.ready', { ready: true })).ok, true);
 
     const wSkillBefore = warrior.state.character.character.skillUses['Long Blade'] ?? 0;
-    let sawHit = false;
-    let corpse = null;
+    const hitMark = mage.messages.length;
 
     // Both swing until the Rat falls (handling misses and swing cooldowns).
     for (let attempt = 0; attempt < 35; attempt++) {
       const liveRat = warrior.state?.entities?.find((e) => e.id === rat.id);
-      if (liveRat?.dead) {
-        corpse = liveRat;
-        break;
-      }
-      if (!liveRat) break;
-      const wPos = selfPos(warrior);
-      const mPos = selfPos(mage);
-      if (wPos) warrior.send({ type: 'input', forward: 0, strafe: 0, yaw: Math.atan2(liveRat.x - wPos.x, -(liveRat.z - wPos.z)) });
-      if (mPos) mage.send({ type: 'input', forward: 0, strafe: 0, yaw: Math.atan2(liveRat.x - mPos.x, -(liveRat.z - mPos.z)) });
+      if (!liveRat || liveRat.dead) break;
+      // The Rat moves during the approach. Aim at its current position and
+      // close any gap instead of swinging at an out-of-range target.
+      await Promise.all([
+        walkTo(warrior, liveRat.x, liveRat.z, 1.8),
+        walkTo(mage, liveRat.x, liveRat.z, 2.0),
+      ]);
 
-      const hitMark = mage.messages.length;
-      await warrior.act('combat.attack', { targetId: rat.id, direction: 'down' });
-      await mage.act('combat.attack', { targetId: rat.id, direction: 'down' });
-      if (mage.messages.slice(hitMark).some((m) => m.type === 'gameEvent' && m.event.kind === 'hit' && m.event.entityId === rat.id)) {
-        sawHit = true;
+      for (const client of [warrior, mage]) {
+        const result = await client.act('combat.attack', { targetId: rat.id, direction: 'down' });
+        // The second socket can arrive after the first has killed the target.
+        if (!result.ok) assert.match(result.error, /still recovering|nothing there to attack/i);
       }
       await new Promise((r) => setTimeout(r, 260));
     }
 
-    corpse = (await warrior.stateWhere((m) => m.entities.some((e) => e.id === rat.id && e.dead), 'rat corpse')).entities.find((e) => e.id === rat.id);
+    const corpse = (await warrior.stateWhere((m) => m.entities.some((e) => e.id === rat.id && e.dead), 'rat corpse')).entities.find((e) => e.id === rat.id);
     assert.ok(corpse && corpse.dead, 'Rat defeated into a corpse');
-    assert.ok(sawHit || warrior.messages.some((m) => m.type === 'gameEvent' && m.event.kind === 'hit' && m.event.entityId === rat.id), 'shared hit event observed');
+    mage.cursor = hitMark;
+    await mage.next((m) => m.type === 'gameEvent' && m.event.kind === 'hit'
+      && m.event.entityId === rat.id && m.event.playerId === warrior.welcome.id, 'Mage sees Warrior hit the Rat');
 
     const wSkillAfter = warrior.state.character.character.skillUses['Long Blade'] ?? 0;
     assert.ok(wSkillAfter > wSkillBefore, 'combat practiced Long Blade skill');

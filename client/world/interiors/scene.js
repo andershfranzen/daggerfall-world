@@ -178,7 +178,18 @@ export class ModelLibrary {
 // ---------------------------------------------------------------------------
 // Mesh output
 
-async function buildAtlas(keys, lib) {
+async function buildAtlas(keys, lib, geometryOnly) {
+  if (geometryOnly) {
+    const rects = new Map();
+    for (const key of keys) {
+      const rec = (await lib.textureArchive(key.archive)).records[key.record];
+      if (!rec || rec.width <= 0 || rec.height <= 0 || rec.width > 1024 || rec.height > 1024) {
+        throw new WorldDataError(`Invalid dimensions for texture ${key.id}`);
+      }
+      rects.set(key.id, rec);
+    }
+    return { atlas: null, rects };
+  }
   const palette = await lib.paletteBytes();
   const images = [];
   for (const key of keys) images.push({ key, ...(await lib.textureArchive(key.archive)).decode(key.record) });
@@ -261,7 +272,7 @@ export async function placedDoors(lib, placements) {
  * @param {Array<{modelId:number, matrix:number[]}>} placements  Unity-space placement matrices
  * @param {{climateBase?: number|null, label: string}} opts
  */
-export async function buildScene(lib, placements, { climateBase = null, label }) {
+export async function buildScene(lib, placements, { climateBase = null, label, geometryOnly = false }) {
   const keyMap = new Map();
   const fallbacks = new Set();
   const keyOf = (plane) => {
@@ -281,14 +292,15 @@ export async function buildScene(lib, placements, { climateBase = null, label })
     for (const p of mesh.planes) keyOf(p);
   }
   if (!placements.length) throw new WorldDataError(`${label}: nothing to build`);
-  const { atlas, rects } = await buildAtlas([...keyMap.values()], lib);
+  const { atlas, rects } = await buildAtlas([...keyMap.values()], lib, geometryOnly);
 
   const pos = new Growable(1 << 18);
-  const uvs = new Growable(1 << 17);
+  const uvs = geometryOnly ? null : new Growable(1 << 17);
   const sink = {
+    geometryOnly,
     tri(a, b, c, ua, ub, uc) {
       pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-      uvs.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
+      uvs?.push(ua[0], ua[1], ub[0], ub[1], uc[0], uc[1]);
     },
   };
   const doors = [];
@@ -299,6 +311,7 @@ export async function buildScene(lib, placements, { climateBase = null, label })
     const first = pos.n / 9;
     const alternative = alternate ? new Growable(128) : null;
     const alternativeSink = alternative && {
+      geometryOnly: true,
       tri(a, b, c) {
         alternative.push(a[0], a[1], -a[2], b[0], b[1], -b[2], c[0], c[1], -c[2]);
       },
@@ -332,8 +345,8 @@ export async function buildScene(lib, placements, { climateBase = null, label })
   }
   return {
     positions,
-    colors: new Float32Array(positions.length).fill(1),
-    uv: uvs.done(),
+    colors: geometryOnly ? null : new Float32Array(positions.length).fill(1),
+    uv: uvs?.done(),
     atlas,
     uvConvention: 'atlas-v-down',
     frontFace: 'ccw',

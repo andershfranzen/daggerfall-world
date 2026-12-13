@@ -97,7 +97,7 @@ export function install(ctx) {
     // A stable coat per horse: TEXTURE.201 record 0 (bay) or 1 (black).
     m.coat = [...String(horse.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 2;
     announce(p, true, 'You mount your horse.');
-  });
+  }, { tracked: true });
 
   services.moveSpeed = (p) => (p?.rpg ? mountedSpeed(p.rpg, ctx.config?.maxSpeed) : null);
   services.mount = {

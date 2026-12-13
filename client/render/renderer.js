@@ -87,6 +87,7 @@ uniform float u_coverage;
 uniform vec3 u_fogColor;
 uniform float u_ambient;
 uniform float u_shadowStrength;
+uniform float u_dungeonLightRadius;
 uniform vec3 u_dynLightPos;
 uniform vec3 u_dynLightColor;
 uniform float u_dynLightRadius;
@@ -110,6 +111,14 @@ void main() {
   float direct = u_shadowStrength * ndl + 0.2 * sky * u_ambient;
   float shaded = max(0.08, ambientFloor + direct);
   vec3 lit = vec3(mix(1.0, shaded, u_shade));
+  if (u_dungeonLightRadius > 0.0) {
+    // No skylight underground. Surrounding walls receive the strongest part
+    // of the player light, with softer spill onto the ceiling and ground.
+    float falloff = 1.0 - smoothstep(0.0, u_dungeonLightRadius, length(toEye));
+    float horizontal = 1.0 - abs(n.y);
+    float ambient = (0.16 + 0.25 * horizontal) * u_ambient;
+    lit = vec3(ambient + (0.33 - 0.08 * horizontal) * falloff);
+  }
   if (u_dynLightRadius > 0.01 && u_dynLightIntensity > 0.001) {
     vec3 toLight = u_dynLightPos - v_wpos;
     float ld = length(toLight);
@@ -900,7 +909,7 @@ export class Renderer {
     gl.useProgram(w.p);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform3f(w.u.u_tint, 1, 1, 1);
-    gl.uniform1f(w.u.u_shade, 0.55);
+    gl.uniform1f(w.u.u_shade, this.worldShade ?? 0.55);
     gl.uniform1f(w.u.u_coverage, 1);
     for (const transform of transforms) this.drawMesh(m, null, transform);
   }
@@ -995,8 +1004,13 @@ export class Renderer {
     gl.uniform3fv(w.u.u_fogColor, PALETTE.horizon);
     gl.uniform2fv(w.u.u_fog, this.fogRange);
     gl.uniform1i(w.u.u_tex, 0);
-    gl.uniform1f(w.u.u_ambient, g.ambientLight);
-    gl.uniform1f(w.u.u_shadowStrength, g.dynamicShadows ? 0.38 : 0.16);
+    // At midday the old 45% unshaded mix washed out vertical facades and
+    // snow. Blend toward diffuse daylight while preserving night exposure.
+    const day = this.outdoors ? this.skyState?.day ?? 0 : 0;
+    this.worldShade = 0.55 + 0.45 * day;
+    gl.uniform1f(w.u.u_ambient, g.ambientLight * (1 - 0.2 * day));
+    gl.uniform1f(w.u.u_dungeonLightRadius, this.dungeonLightRadius ?? 0);
+    gl.uniform1f(w.u.u_shadowStrength, (g.dynamicShadows ? 0.38 : 0.16) * (1 - 0.25 * day));
     const dl = this.dynamicLight;
     const dynRadius = g.dynamicLights ? dl.radius * g.spellLightBoost : 0;
     const dynIntensity = g.dynamicLights ? dl.intensity * (0.75 + 0.25 * g.spellLightBoost) : 0;
@@ -1007,11 +1021,21 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
 
     gl.uniform3f(w.u.u_tint, 1, 1, 1);
-    gl.uniform1f(w.u.u_shade, 0.55);
+    gl.uniform1f(w.u.u_shade, this.worldShade ?? 0.55);
     gl.uniform1f(w.u.u_coverage, 1);
     if (this.mesh) {
       this.updateCityGates(this.town, this.mesh);
+      // Match DFU's one-sided ARCH3D models. A nearby wall seen from behind
+      // can otherwise block part of the view where it crosses the near plane.
+      // Keep later passes (including scenery billboards) two-sided.
+      const cull = this.town.kind === 'interior' && this.town.frontFace === 'ccw';
+      if (cull) {
+        gl.frontFace(gl.CCW);
+        gl.cullFace(gl.BACK);
+        gl.enable(gl.CULL_FACE);
+      }
       this.drawMesh(this.mesh, this.primaryOffset, null, this.primaryVertexLimit);
+      if (cull) gl.disable(gl.CULL_FACE);
       drawCalls++;
     }
     for (const l of this.layers) {

@@ -2174,6 +2174,10 @@ function pollPad(now) {
 const HEADINGS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 let lastT = performance.now() / 1000;
 
+// mergeRpg replaces the roster on full frames and peer patches.
+let appearanceRoster;
+const appearances = new Map();
+
 function frame(tms) {
   const now = tms / 1000;
   const dt = Math.min(Math.max(now - lastT, 0), 0.1);
@@ -2334,7 +2338,11 @@ function gameFrame(now, dt) {
   }
 
   const avatars = [], peers = [];
-  const appearances = new Map((api.state?.peers ?? []).map((p) => [String(p.id), p]));
+  if (appearanceRoster !== api.state?.peers) {
+    appearanceRoster = api.state?.peers;
+    appearances.clear();
+    for (const peer of appearanceRoster ?? []) appearances.set(String(peer.id), peer);
+  }
   for (const r of S.remotes.values()) {
     const s = r.buf.sample(now);
     if (!s) continue;

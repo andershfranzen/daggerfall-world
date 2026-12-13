@@ -10,6 +10,12 @@ import { createCollision } from '../server/rpg/collision.js';
 import { arena2Files } from '../server/rpg/collision/arena2.js';
 import { install as installLocomotion } from '../server/rpg/locomotion.js';
 import { install as installGuilds } from '../server/rpg/guilds.js';
+import { createRpgRuntime } from '../server/rpg/runtime.js';
+import { install as installCharacter } from '../server/rpg/character.js';
+import { install as installConditions } from '../server/rpg/conditions.js';
+import { install as installInventory } from '../server/rpg/inventory.js';
+import { installPowers } from '../server/rpg/alchemy/powers.js';
+import { SKILL_INDEX } from '../client/gameplay/character/rules.js';
 import { localArena2 } from './support/rpg-session.mjs';
 
 /** Geometry builder: walls, boxes with roofs, floors and an optional ground plane with water volumes. */
@@ -273,6 +279,59 @@ test('the private snapshot gives prediction the same live skills and pack status
   const prediction = movementMods({ character: { character }, locomotion: JSON.parse(JSON.stringify(server)) });
   assert.deepEqual(prediction, normalizeMods(server));
   assert.deepEqual([prediction.running, prediction.jumping, prediction.climbing, prediction.swimming, prediction.sinks], [45, 32, 60, 85, true]);
+});
+
+function movementServices() {
+  const p = { id: 1, name: 'Swimmer', rpg: {} };
+  const runtime = createRpgRuntime({
+    players: new Map([[p.id, p]]), send() {}, save() {},
+    features: [installCharacter, installInventory, installConditions, installLocomotion,
+      (ctx) => installPowers(ctx, { services: ctx.services })],
+  });
+  runtime.join(p);
+  return { p, s: runtime.ctx.services };
+}
+
+test('movement checks exact swimming weight without reloading the clock or combat modifiers', () => {
+  const { p, s } = movementServices();
+  p.rpg.inventory = [{ weight: 62.5, quantity: 1 }];
+  p.rpg.equipment = {};
+  p.rpg.gold = 0;
+  s.playerMinutes = () => assert.fail('normalized conditions need no clock read');
+  s.characterModifiers = () => assert.fail('buoyancy does not depend on strength');
+  assert.equal(s.locomotionMods(p).sinks, false);
+  p.rpg.gold++;
+  assert.equal(s.locomotionMods(p).sinks, true, 'one extra gold piece tips the balance');
+  delete p.rpg.conditions;
+  s.playerMinutes = () => 12345;
+  s.locomotionMods(p);
+  assert.equal(p.rpg.conditions.time, 12345, 'missing conditions initialize at player time');
+});
+
+test('movement follows stacked skill enchantments, breakage and the Athleticism requirement', () => {
+  const { p, s } = movementServices();
+  const ch = p.rpg.character;
+  ch.custom = { advantages: [] };
+  ch.skills.Running = 30;
+  const ring = (id) => ({ id, weight: 0, quantity: 1, condition: 1, magic: { enchantments: [
+    { type: 10, param: SKILL_INDEX.Running }, { type: 13, param: 1 },
+  ] } });
+  p.rpg.inventory = [ring('a'), ring('b'), ring('spare')];
+  p.rpg.equipment = { ring0: 'a', ring1: 'b' };
+  const full = s.enchantmentModifiers;
+  s.enchantmentModifiers = () => assert.fail('ordinary movement needs no full modifier list');
+  const mods = s.locomotionMods(p);
+  assert.equal(mods.running, 60);
+  assert.equal(mods.jumpScale, 1);
+  s.enchantmentModifiers = full;
+  ch.custom.advantages.push({ key: 'athleticism' });
+  assert.equal(s.locomotionMods(p).jumpScale, 1.2);
+  p.rpg.inventory[0].condition = 0;
+  assert.equal(s.locomotionMods(p).running, 45);
+  assert.equal(s.enchantmentSkillModifier(p, 'Running'), full(p).skills[SKILL_INDEX.Running]);
+  delete p.rpg.equipment.ring1;
+  assert.equal(s.locomotionMods(p).running, 30);
+  assert.equal(s.locomotionMods(p).jumpScale, 1.1);
 });
 
 test('[stage 5] swimmers cannot rise through a ceiling', () => {

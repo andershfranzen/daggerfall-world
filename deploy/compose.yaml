@@ -14,6 +14,7 @@ services:
     environment:
       PUBLIC_ORIGIN: https://${DFW_DOMAIN:?set DFW_DOMAIN in deploy/.env}
       MAX_PLAYERS: ${MAX_PLAYERS:-64}
+      GEOMETRY_WORKERS: ${GEOMETRY_WORKERS:-}
       DATABASE_URL: ${DATABASE_URL:-}
       ACCOUNTS_DATABASE_URL: ${ACCOUNTS_DATABASE_URL:-}
     volumes:

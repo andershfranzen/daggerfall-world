@@ -101,10 +101,9 @@ export function install(ctx, options = {}) {
     return Number.isFinite(v) ? Math.trunc(v) : null;
   };
   function state(p) {
-    const now = playerMinutes(p) ?? worldMinutes() ?? 0;
     const st = p.rpg.conditions;
     if (st && st.version === M.VERSION && Array.isArray(st.diseases) && Array.isArray(st.poisons) && st.ticks) return st;
-    return M.normalize(p.rpg, now);
+    return M.normalize(p.rpg, playerMinutes(p) ?? worldMinutes() ?? 0);
   }
   const locationOf = (p) => String(ctx.location?.(p) ?? p.rpg?.location ?? '');
   function regionIndexOf(p) {

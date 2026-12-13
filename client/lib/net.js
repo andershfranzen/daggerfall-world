@@ -8,6 +8,8 @@
 // account from the same-origin session cookie sent with the WebSocket upgrade, loads that account's
 // character, and on the first account join may adopt the guest character named by `claimToken`.
 
+import { decodePeerRows } from './snapshot-wire.js';
+
 export const CLOSE = Object.freeze({
   NORMAL: 1000,
   SHUTDOWN: 1001,
@@ -126,6 +128,7 @@ export class Connection {
 
   connect({ name, token, account = false, claimToken = null }) {
     return new Promise((resolve, reject) => {
+      const peerSlots = [];
       let settled = false;
       let lastError = null;
       const fail = (err) => {
@@ -153,7 +156,7 @@ export class Connection {
         // arrival: we send {type:'arrived'} once the loading screen shows a complete place (client/main.js).
         // delta: the server may send `stateDelta` (applied below) and partial `rpg` snapshots (merged by mergeRpg).
         // patch: `rpg` may carry `peerDelta` and `entityDelta.patch` (client/gameplay/api.js mergeRpg).
-        const msg = { type: 'join', name, arrival: true, delta: true, patch: true };
+        const msg = { type: 'join', name, arrival: true, delta: true, patch: true, compact: 1 };
         if (account) {
           msg.account = true;
           if (claimToken) msg.claimToken = claimToken;
@@ -205,7 +208,14 @@ export class Connection {
             const r = this.roster;
             if (!r || r.location !== msg.location || !Array.isArray(msg.players)) break;
             if (Array.isArray(msg.gone)) for (const id of msg.gone) r.players.delete(id);
-            for (const p of msg.players) if (isObj(p)) r.players.set(p.id, { ...r.players.get(p.id), ...p });
+            for (const p of msg.players) {
+              if (Array.isArray(p)) {
+                const [id, x, z, yaw] = p;
+                const prev = r.players.get(id);
+                if (prev && p.length === 4 && Number.isFinite(x) && Number.isFinite(z) && Number.isFinite(yaw))
+                  r.players.set(id, { ...prev, x, z, yaw });
+              } else if (isObj(p)) r.players.set(p.id, { ...r.players.get(p.id), ...p });
+            }
             this.onState?.([...r.players.values()].map(sanitizePlayer).filter(Boolean), typeof msg.location === 'string' ? msg.location : null);
             break;
           }
@@ -216,6 +226,9 @@ export class Connection {
             this.onError?.(String(msg.message ?? 'error'));
             break;
           case 'rpg': {
+            // A missing reference means this stream no longer has a valid base.
+            try { decodePeerRows(msg, peerSlots); }
+            catch { ws.close(CLOSE.PROTOCOL, 'Invalid appearance reference'); break; }
             const rpg = sanitizeRpg(msg);
             if (rpg) this.onRpg?.(rpg);
             break;

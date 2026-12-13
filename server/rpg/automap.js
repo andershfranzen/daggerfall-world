@@ -268,7 +268,7 @@ export function install(ctx) {
     if (list.length >= MAX_NOTES) fail('This map has too many notes. Remove one first.');
     list.push({ id: nextId(r), x, y: Math.round(y * 100) / 100, z, text });
     r.notes[location] = list;
-  });
+  }, { tracked: true });
 
   ctx.onAction('automap.unnote', (p, args) => {
     const location = args.location === undefined ? ctx.location(p) : args.location;
@@ -280,11 +280,11 @@ export function install(ctx) {
     ctx.dirty(p);
     list.splice(i, 1);
     if (!list.length) delete r.notes[location];
-  });
+  }, { tracked: true });
 
   ctx.onAction('notebook.write', (p, args) => {
     if (!write(p, args.text, { source: 'player' })) fail('Write something in the notebook.');
-  });
+  }, { tracked: true });
 
   ctx.onAction('notebook.erase', (p, args) => {
     const r = record(p);
@@ -292,7 +292,7 @@ export function install(ctx) {
     if (i < 0) fail('That entry is not in your notebook.');
     ctx.dirty(p);
     r.notebook.splice(i, 1);
-  });
+  }, { tracked: true });
 
   // ---------------------------------------------------------------- discovery hook
 

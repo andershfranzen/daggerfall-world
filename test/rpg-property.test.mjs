@@ -415,7 +415,7 @@ test('installed data: both ships land on deck, keep it across restart, and the w
 
     let a = await join2(1, 'Sailor', 'small');
     let b = await join2(2, 'Captain', 'large');
-    await new Promise((r) => setTimeout(r, 300)); // travel catalogue names the decks
+    await S().travel.ready; // travel catalogue names the decks
     world.tick(100);
     const deckA = S().property.shipLocation('small'), deckB = S().property.shipLocation('large');
     assert.notEqual(deckA, deckB);
@@ -515,7 +515,7 @@ test('installed data: a cabin door opens from its own deck only, and two owners 
     let a = await owner(1, 'Mara', 'large', 12);
     let b = await owner(2, 'Oswin', 'large', 14);
     let s = await owner(3, 'Tamsin', 'small', 16);
-    await new Promise((r) => setTimeout(r, 300)); // travel catalogue names the decks
+    await S().travel.ready; // travel catalogue names the decks
     world.tick(100);
     const LARGE = S().property.shipLocation('large'), SMALL = S().property.shipLocation('small');
     await Promise.all([GG, LARGE, SMALL].map((l) => S().collision.whenSettled(l)));

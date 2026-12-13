@@ -5,7 +5,7 @@
 //   exact    — implemented with the original semantics
 //   approx   — implemented, but the world model is simpler (e.g. a building is treated as
 //              its town because interiors are not modelled); listed in the quest's report
-//   ignored  — no runtime effect (location marker, create npc at); listed, never blocks
+//   ignored  — no runtime effect (location marker); listed, never blocks
 //   unsupported — recognised but not implemented; the quest is not offered
 // A line that matches nothing is `unknown` and is treated like `unsupported`.
 
@@ -84,21 +84,21 @@ const DEFS = [
   ['placeNpc', `^place\\s+npc\\s+${S}\\s+at\\s+${S}(?:\\s+marker\\s+(\\d+))?$`, 'action', 'approx', (m) => ({ person: m[1], place: m[2], marker: m[3] === undefined ? null : +m[3] })],
   ['placeFoe', `^place\\s+foe\\s+${S}\\s+at\\s+${S}(?:\\s+marker\\s+(\\d+))?$`, 'action', 'approx', (m) => ({ foe: m[1], place: m[2], marker: m[3] === undefined ? null : +m[3] })],
   ['placeItem', `^place\\s+item\\s+${S}\\s+at\\s+${S}(?:\\s+marker\\s+(\\d+))?$`, 'action', 'approx', (m) => ({ item: m[1], place: m[2], marker: m[3] === undefined ? null : +m[3] })],
-  ['createNpcAt', `^create\\s+npc\\s+at\\s+${S}`, 'action', 'ignored', () => ({})],
-  ['createNpc', `^create\\s+npc\\s+${S}$`, 'action', 'approx', (m) => ({ person: m[1] })],
+  ['createNpcAt', `^create\\s+npc\\s+at\\s+${S}$`, 'action', 'exact', (m) => ({ place: m[1] })],
+  ['createNpc', `^create\\s+npc\\s+${S}$`, 'action', 'exact', (m) => ({ person: m[1] })],
   ['hideNpc', `^hide\\s+npc\\s+${S}$`, 'action', 'exact', (m) => ({ person: m[1] })],
   ['restoreNpc', `^restore\\s+npc\\s+${S}$`, 'action', 'exact', (m) => ({ person: m[1] })],
   ['destroyNpc', `^destroy\\s+npc\\s+${S}$`, 'action', 'exact', (m) => ({ person: m[1] })],
   ['removeFoe', `^remove\\s+foe\\s+${S}$`, 'action', 'exact', (m) => ({ foe: m[1] })],
   ['createFoe', `^(create\\s+foe|send)\\s+${S}\\s+every\\s+(\\d+)\\s+minutes\\s+(?:(\\d+)\\s+times\\s+|(indefinitely)\\s+)?with\\s+(\\d+)%\\s+success(?:\\s+msg\\s+(\\d+))?$`, 'action', 'approx',
     (m) => ({ foe: m[2], minutes: +m[3], times: m[5] ? -1 : m[4] ? +m[4] : -1, chance: +m[6], msg: m[7], send: /^send/i.test(m[1]) })],
-  ['restrainFoe', `^restrain\\s+foe\\s+${S}$`, 'action', 'approx', (m) => ({ foe: m[1], restrained: true })],
-  ['unrestrainFoe', `^unrestrain\\s+foe\\s+${S}$`, 'action', 'approx', (m) => ({ foe: m[1], restrained: false })],
+  ['restrainFoe', `^restrain\\s+foe\\s+${S}$`, 'action', 'exact', (m) => ({ foe: m[1], restrained: true })],
+  ['unrestrainFoe', `^unrestrain\\s+foe\\s+${S}$`, 'action', 'exact', (m) => ({ foe: m[1], restrained: false })],
   ['changeRepute', `^change\\s+repute\\s+with\\s+${S}\\s+by\\s+([+-]?\\s*\\d+)$`, 'action', 'exact', (m) => ({ person: m[1], amount: Number(m[2].replace(/\s+/g, '')) })],
   ['reputeExceeds', `^repute\\s+with\\s+${S}\\s+exceeds\\s+(\\d+)\\s+do\\s+${S}$`, 'action', 'exact', (m) => ({ person: m[1], amount: +m[2], task: m[3] })],
   // Classic 0x1b / Daggerfall Unity RevealLocation "in province": a fixed MAPS record (region, low 20 bits of mapId).
-  ['revealAt', `^reveal\\s+${S}\\s+in\\s+province\\s+(\\d+)\\s+at\\s+(\\d+)(?:\\s+readmap)?$`, 'action', 'exact', (m) => ({ place: m[1], region: +m[2], mapId: +m[3] })],
-  ['reveal', `^reveal\\s+${S}(?:\\s+readmap)?$`, 'action', 'approx', (m) => ({ place: m[1] })],
+  ['revealAt', `^reveal\\s+${S}\\s+in\\s+province\\s+(\\d+)\\s+at\\s+(\\d+)(\\s+readmap)?$`, 'action', 'exact', (m) => ({ place: m[1], region: +m[2], mapId: +m[3], ...(m[4] && { readMap: true }) })],
+  ['reveal', `^reveal\\s+${S}(\\s+readmap)?$`, 'action', 'exact', (m) => ({ place: m[1], ...(m[2] && { readMap: true }) })],
   // Classic 0x52 / Daggerfall Unity Person "atHome": the person stays at (returns to) their own home.
   ['npcAtHome', `^npc\\s+${S}\\s+at\\s+home$`, 'action', 'exact', (m) => ({ person: m[1] })],
   // Classic 0x41: regional legal reputation (law owner's services.law.changeLegalRep).
@@ -120,9 +120,9 @@ const DEFS = [
   // Classic 0x37/0x38 and 0x3f/0x40 / Daggerfall Unity AddFace, DropFace (HUDEscortingNPCFaces): a person or foe
   // travelling with the player. Kept on the instance (`faces`) so the companion persists and is shown to its owner.
   ['addFoeFace', `^(add|drop)\\s+foe\\s+${S}\\s+face(?:\\s+saying\\s+(\\d+))?$`, 'action', 'exact', (m) => ({ add: m[1].toLowerCase() === 'add', foe: m[2], say: m[3] })],
-  ['locationMarker', `^location\\s+marker\\b`, 'action', 'ignored', () => ({})],
-  // Classic 0x3c (only in B0B71Y03 _S.20_, Auriel's Bow): Daggerfall Unity treats `_0x3c_ 19` as a no-op so B0B71Y03 is playable.
-  ['opcode3c', `^_0x3c_\\s+${N}$`, 'action', 'ignored', (m) => ({ value: +m[1] })],
+  ['locationMarker', `^location\\s+marker\\s+${S}(?:\\s+${N}\\s+${N})?$`, 'action', 'ignored', (m) => ({ place: m[1], operands: m.slice(2).filter(x => x !== undefined).map(Number) })],
+  // Legacy decompiler spelling retained for imported scripts.
+  ['playSound', `^_0x3c_\\s+${N}$`, 'action', 'approx', (m) => ({ sound: +m[1], minutes: 0, times: 1 })],
   ['addFace', `^add\\s+${S}\\s+face(?:\\s+saying\\s+(\\d+))?$`, 'action', 'exact', (m) => ({ person: m[1], say: m[2] })],
   ['dropFace', `^drop\\s+${S}\\s+face$`, 'action', 'exact', (m) => ({ person: m[1] })],
   // Classic 0x55 / 0x56, Daggerfall Unity AddQuestor / DropQuestor: the person speaks for the quest like its giver.
@@ -190,7 +190,7 @@ export function compileAction(source) {
         name: d.name,
         kind: d.kind,
         status: d.status,
-        always: d.name === 'when' || d.name === 'whenRepute' || d.name === 'whenSkill' || d.name === 'whenAvailable',
+        always: d.name === 'dailyFrom' || d.name === 'when' || d.name === 'whenRepute' || d.name === 'whenSkill' || d.name === 'whenAvailable',
         rearm: !['givePc', 'givePcNothing', 'endQuest', 'prompt', 'startQuest', 'transferPc', 'teleportPc'].includes(d.name),
         args: d.args(m),
       };

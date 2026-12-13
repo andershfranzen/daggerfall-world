@@ -66,6 +66,7 @@ export function readQbn(buf) {
   const places = recs(4, (o) => ({
     // Local/remote places keep their class in the low byte; permanent sites use the whole u16 (MAPS LocationId).
     index: u16(o), scope: buf[o + 3], p1: buf[o + 3] === 0 ? u16(o + 4) : buf[o + 4], p2: s16(o + 6), hash: u32(o + 12),
+    infoMessage: msgOf(u16(o + 20)), rumorMessage: msgOf(u16(o + 22)),
   }));
   const clocks = recs(6, (o) => ({
     index: u16(o), flags: u16(o + 2), type: buf[o + 4], minMinutes: buf.readInt32LE(o + 5), maxMinutes: buf.readInt32LE(o + 9),
@@ -99,7 +100,7 @@ function dhm(minutes) {
   const m = Math.max(0, minutes | 0);
   return `${Math.floor(m / 1440)}.${pad2(Math.floor((m % 1440) / 60))}:${pad2(m % 60)}`;
 }
-const hhmm = (m) => `${pad2(Math.floor((m % 1440) / 60))}:${pad2(m % 60)}`;
+const hhmm = (m) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
 
 /** Opcodes this decompiler understands; anything else becomes an `unknown opcode` line. */
 export const OPCODE_NAMES = Object.freeze({
@@ -110,7 +111,7 @@ export const OPCODE_NAMES = Object.freeze({
   0x1f: 'daily from', 0x22: 'pick one of', 0x23: 'start task', 0x24: 'take item', 0x25: 'repute with', 0x26: 'rumor mill',
   0x27: 'give item to foe', 0x2b: 'pc at', 0x2c: 'destroy npc', 0x2e: 'hide npc', 0x30: 'restore npc', 0x33: 'say',
   0x34: 'when (and)', 0x35: 'when (or)', 0x36: 'make permanent', 0x37: 'add face', 0x38: 'drop face', 0x39: 'item used do',
-  0x3d: 'change repute', 0x41: 'legal repute', 0x44: 'restrain foe', 0x45: 'cast spell on foe', 0x46: 'have item set',
+  0x3c: 'play sound once', 0x3d: 'change repute', 0x41: 'legal repute', 0x44: 'restrain foe', 0x45: 'cast spell on foe', 0x46: 'have item set',
   0x4c: 'give pc notify', 0x4e: 'clicked individual', 0x51: 'create npc at', 0x55: 'add as questor', 0x56: 'drop as questor',
   0x32: 'play video', 0x53: 'transfer pc inside',
   // Identified from the operands across all 306 installed QBN files and the matching Daggerfall Unity translations.
@@ -166,6 +167,7 @@ export function decompileQbn(q) {
     if (r.face && r.face !== 0xff) line += ` face ${r.face}`;
     line += group ? ` group ${group}` : ` faction_code ${r.p2}.${r.p3}`;
     if (r.remote) line += ' remote';
+    if (r.rumorMessage) line += ` rumors ${r.rumorMessage}`;
     if (r.infoMessage) line += ` anyInfo ${r.infoMessage}`;
     lines.push(line);
   }
@@ -176,7 +178,10 @@ export function decompileQbn(q) {
     else if (r.p1 === 0) type = buildingTypeName(r.p2) ?? `building_${r.p2}`;
     else if (r.p1 === 1) type = dungeonTypeName(r.p2);
     else type = `location_${r.p1}_${r.p2}`;
-    lines.push(`Place ${placeSym[i]} ${scope} ${type}`);
+    let line = `Place ${placeSym[i]} ${scope} ${type}`;
+    if (r.infoMessage) line += ` anyInfo ${r.infoMessage}`;
+    if (r.rumorMessage) line += ` rumors ${r.rumorMessage}`;
+    lines.push(line);
   }
   for (const [i, r] of q.clocks.entries()) {
     lines.push(`Clock ${clockSym[i]} ${dhm(r.minMinutes)} ${dhm(r.maxMinutes)} flag ${r.flags & 0xff} range ${r.flags >> 8} ${r.type}`);
@@ -215,8 +220,8 @@ export function decompileQbn(q) {
       case 0x07: return [`clear ${tasks(op.args).join(' ')}`];
       case 0x08: return [`start quest ${v(a1)} ${v(a2)}`];
       case 0x09: return [`create foe ${fo(a1)} every ${v(a2)} minutes ${v(a4) > 0 ? `${v(a4)} times` : 'indefinitely'} with ${v(a3)}% success${m ? ` msg ${m}` : ''}`];
-      case 0x0a: return [`add dialog for location ${pl(a1)} person ${np(a2)}`];
-      case 0x0b: return [`dialog link for location ${pl(a1)} person ${np(a2)}`];
+      case 0x0a: return [`add dialog for location ${pl(a1)} person ${np(a2)}${a3?.value >= 0 ? ` item ${it(a3)}` : ''}`];
+      case 0x0b: return [`dialog link for location ${pl(a1)} person ${np(a2)}${a3?.value >= 0 ? ` item ${it(a3)}` : ''}`];
       case 0x0c: return [`start timer ${tm(a1)}`];
       case 0x0d: return [`stop timer ${tm(a1)}`];
       case 0x13: return [`reveal ${pl(a1)}`];
@@ -274,15 +279,17 @@ export function decompileQbn(q) {
       case 0x32: return [`play video ${v(a1)}`];
       // S0000016: arg 2/3 are the classic site codes; Daggerfall Unity reads both transfers as marker 0.
       case 0x53: return [`transfer pc inside ${pl(a1)} marker 0`];
-      // A0C10Y05/B0C00Y13/K0C10Y11/S0000007: a top-level place reference with no effect in play.
-      case 0x11: return [`location marker ${pl(a1)}`];
+      // Unknown DOS behavior. Three records belong to startup, S0000007
+      // belongs to state 36. Retain the place and both numeric operands.
+      case 0x11: return [`location marker ${pl(a1)} ${v(a2)} ${v(a3)}`];
       // Operands: place, region index, MAPS mapId (low 20 bits), e.g. R0C60Y24 -> Dak'fron/Kykos Coven.
       case 0x1b: return [`reveal ${pl(a1)} in province ${v(a2)} at ${v(a3)}`];
       case 0x31: return [`cure disease ${v(a1)}`];
       case 0x3a: return ['cure vampirism'];
       case 0x3b: return ['cure lycanthropy'];
-      // B0B71Y03 (_S.20_, Auriel's Bow): Daggerfall Unity keeps `_0x3c_ 19` as a no-op so B0B71Y03 runs cleanly.
-      case 0x3c: return [`_0x3c_ ${v(a1)}`];
+      // WinQEdit Quest pseudo-codes v1.1, type 60. Use the same
+      // DAGGER.SND record lookup as the repeating sound instruction.
+      case 0x3c: return [`play sound ${v(a1)}`];
       case 0x3f: return [`add foe ${fo(a1)} face`];
       case 0x40: return [`drop foe ${fo(a1)} face`];
       // Operands: otherwise-task, gold, person (A0C00Y11: "clicked _healer_ and at least 20 gold otherwise do _S.10_").
@@ -302,9 +309,18 @@ export function decompileQbn(q) {
     }
   };
 
+  // An inverted owner on a repeating action means "until this state",
+  // not "after this state". Keep these separate from inverted condition
+  // writes (e.g. the clear-on-injury branch), which are not actions.
+  const until = new Map();
   const byOwner = new Map();
   for (const op of q.ops) {
     const owner = op.args[0] && op.args[0].value >= 0 ? op.args[0].value : -1;
+    if (op.args[0]?.not && stateSym.has(owner) && [0x09, 0x2b, 0x57].includes(op.code)) {
+      if (!until.has(owner)) until.set(owner, []);
+      until.get(owner).push(...render(op));
+      continue;
+    }
     if (!byOwner.has(owner)) byOwner.set(owner, []);
     byOwner.get(owner).push(...render(op));
   }
@@ -325,6 +341,9 @@ export function decompileQbn(q) {
     } else {
       lines.push(`variable ${stateSym.get(s.index)}`);
     }
+  }
+  for (const [owner, actions] of until) {
+    lines.push('', `until ${stateSym.get(owner)} performed:`, ...actions.map(line => '\t' + line));
   }
   return { lines, symbols, unknownOpcodes: [...unknownOpcodes].sort((a, b) => a - b) };
 }

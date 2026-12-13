@@ -22,6 +22,7 @@ import {
   buildVgaPalette, quantizeRgbVga,
 } from '../client/render/graphics-options.js';
 import { fogDistances } from '../client/render/visibility.js';
+import { skyStateFor } from '../client/render/sky-dome.js';
 import { Renderer } from '../client/render/renderer.js';
 import {
   AudioSourceManager, parseSoundfontBank, parseSf2Header, resolveVoiceSpec,
@@ -65,7 +66,7 @@ function createMockGl() {
   let nextId = 1;
   const activeUniformNames = [
     'u_vp', 'u_model', 'u_tint', 'u_useTex', 'u_tex', 'u_eye', 'u_lightDir', 'u_shade',
-    'u_coverage', 'u_fogColor', 'u_fog', 'u_ambient', 'u_shadowStrength',
+    'u_coverage', 'u_fogColor', 'u_fog', 'u_ambient', 'u_shadowStrength', 'u_dungeonLightRadius',
     'u_dynLightPos', 'u_dynLightColor', 'u_dynLightRadius', 'u_dynLightIntensity',
     'u_invVp', 'u_zenith', 'u_horizon', 'u_ground', 'u_sunDir',
     'u_texSize', 'u_paletteMode', 'u_dither', 'u_scanlines', 'u_bloom', 'u_vignette', 'u_fxaa',
@@ -263,6 +264,69 @@ test('classic retro viewport computes 320x200 / 640x400 FBO with 4:3 CRT pillarb
   const fogFar = fogDistances(3600, 1, true, 3000);
   assert.ok(fogNear[1] < fogFar[1]);
   assert.deepEqual(fogDistances(400, 1, false, 900), fogDistances(400, 1, false, 3000));
+});
+
+test('only the primary CCW building mesh culls back faces, leaving later draws two-sided', () => {
+  const prev = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+  try {
+    const gl = createMockGl();
+    let enabled = false, front, culled;
+    Object.assign(gl, {
+      CCW: 0x0901, BACK: 0x0405,
+      frontFace: mode => { front = mode; },
+      cullFace: mode => { culled = mode; },
+      enable: cap => { if (cap === gl.CULL_FACE) enabled = true; },
+      disable: cap => { if (cap === gl.CULL_FACE) enabled = false; },
+    });
+    const renderer = new Renderer(createMockCanvas(gl));
+    const mesh = { positions: new Float32Array([0, 0, -5, 1, 0, -5, 0, 1, -5]), uniformColor: [1, 1, 1] };
+    const draws = [];
+    const draw = renderer.drawMesh.bind(renderer);
+    renderer.drawMesh = (...args) => {
+      draws.push(enabled ? [front, culled] : null);
+      draw(...args);
+    };
+    renderer.setLayers([{ mesh }]);
+    for (const [kind, frontFace, expected] of [
+      ['interior', 'ccw', [gl.CCW, gl.BACK]],
+      ['interior', undefined, null],
+      ['dungeon', 'ccw', null],
+      ['town', 'ccw', null],
+    ]) {
+      renderer.setTown({ ...mesh, kind, frontFace });
+      renderer.render({ x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0 });
+      assert.deepEqual(draws.splice(0), [expected, null], kind);
+    }
+  } finally { globalThis.window = prev; }
+});
+
+test('daylight shading fades at night and leaves indoor and dungeon lighting independent', () => {
+  const prev = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+  try {
+    const gl = createMockGl();
+    const r = new Renderer(createMockCanvas(gl, 960, 540));
+    const camera = { x: 0, y: 1.62, z: 0, yaw: 0, pitch: 0 };
+    const read = key => gl._calls.uniforms.get(key);
+    r.outdoors = true;
+    r.skyState = skyStateFor({ minuteOfDay: 720 });
+    r.render(camera);
+    assert.equal(r.worldShade, 1);
+    assert.equal(read('u_ambient'), r.graphics.ambientLight * 0.8);
+    assert.equal(read('u_dungeonLightRadius'), 0);
+    r.skyState = skyStateFor({ minuteOfDay: 0 });
+    r.render(camera);
+    assert.equal(r.worldShade, 0.55);
+    assert.equal(read('u_ambient'), r.graphics.ambientLight);
+    r.outdoors = false;
+    r.skyState = skyStateFor({ minuteOfDay: 720 });
+    r.dungeonLightRadius = 14;
+    r.render(camera);
+    assert.equal(read('u_dungeonLightRadius'), 14);
+    assert.equal(read('u_ambient'), r.graphics.ambientLight);
+    assert.equal(r.worldShade, 0.55);
+  } finally { globalThis.window = prev; }
 });
 
 test('Renderer drives offscreen retro 320x200 VGA FBO, dynamic lighting, and live texture filtering', () => {

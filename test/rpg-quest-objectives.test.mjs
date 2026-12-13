@@ -248,7 +248,7 @@ test('classic: every installed QBN opcode is decoded (including 0x3c in Aurielâ€
   assert.deepEqual([...unknown.keys()], [], JSON.stringify([...unknown]));
   // Operand order, checked against Daggerfall Unity's translations of the same quests.
   const lines = (n) => decompileQbn(readQbn(readFileSync(join(ARENA2, `${n}.QBN`)))).lines.join('\n');
-  assert.match(lines('B0B71Y03'), /_0x3c_ 19/);
+  assert.match(lines('B0B71Y03'), /play sound 19/);
   assert.match(lines('K0C30Y03'), /send _\S+_ every 80 minutes 30 times with 15% success/);
   assert.match(lines('S0000021'), /send _\S+_ every 1410 minutes indefinitely with 100% success/);
   assert.match(lines('A0C00Y11'), /clicked _\S+_ and at least 20 gold otherwise do _S\.10_/);

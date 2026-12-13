@@ -6,6 +6,7 @@
 /**
  * @returns {Map<number,{id,parent,type,name,face,race,sgroup,ggroup,region,flags,flats:Array<[number,number]>,allies:number[],enemies:number[]}>}
  * `type` 4 is an individual (FactionFile.FactionTypes.Individual); `sgroup` 1 is merchants; `ggroup` is the guild group.
+ * Province `vam` identifies the regional vampire clan.
  * `power` (when the record has one) feeds the regional price walk (package 12).
  */
 export function parseFactionText(text) {
@@ -33,7 +34,7 @@ export function parseFactionText(text) {
     if (key === 'name') cur.name = value.trim().slice(0, 64);
     else if (key === 'type') cur.type = Number(value);
     else if (key === 'face' && /^-?\d+\s*$/.test(value)) cur.face = Number(value);
-    else if (key === 'race' || key === 'sgroup' || key === 'ggroup' || key === 'ruler' || key === 'region' || key === 'flags' || key === 'power') {
+    else if (key === 'race' || key === 'sgroup' || key === 'ggroup' || key === 'ruler' || key === 'region' || key === 'flags' || key === 'power' || key === 'vam') {
       const n = Number.parseInt(value, 10);
       // FactionFile: regions are 1-based in the file and 0-based in game (classic converts them too).
       if (Number.isFinite(n)) cur[key] = key === 'region' && n !== -1 ? n - 1 : n;

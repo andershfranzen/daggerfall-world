@@ -813,6 +813,9 @@ export function carriedWeight(rpg) {
   return round2(unroundedCarriedWeight(rpg));
 }
 
+// DFU LevitateMotor checks the unrounded load, independently of the character's carry limit.
+const sinksAtWeight = (kg) => kg * 4 > 250;
+
 export function armorValues(rpg) {
   const out = Object.fromEntries(BODY_PARTS.map((p) => [p, 0]));
   for (const slot of SLOTS) {
@@ -1233,6 +1236,10 @@ export function install(ctx) {
       return w ? { ...w } : { ...UNARMED };
     },
     getArmorValues: (p) => armorValues(rpgOf(p)),
+    getEquippedShield(p) {
+      const item = itemIn(rpgOf(p), 'leftHand');
+      return item?.group === 'shield' ? item : null;
+    },
     carriedWeight: (p) => carriedWeight(rpgOf(p)),
     maxEncumbrance: (p) => ctx.services.characterModifiers?.(p)?.encumbrance ?? maxEncumbrance(rpgOf(p)),
     /** Lower condition of an item (or 'weapon' for the readied weapon). Notifies on breakage. */
@@ -1344,13 +1351,15 @@ export function install(ctx) {
       changed(p, 'charge');
       return { remaining: Math.max(0, it.condition), broke };
     },
-    /** Encumbrance in the classic sense: {carried, max, over, sinks}. `sinks`: DFU LevitateMotor (CarriedWeight*4 > 250). */
+    // Movement only needs buoyancy. Avoid calculating all attribute modifiers for the carry limit.
+    packSinks: (p) => sinksAtWeight(unroundedCarriedWeight(rpgOf(p))),
+    /** Encumbrance in the classic sense: {carried, max, over, sinks}. */
     encumbrance(p) {
       const rpg = rpgOf(p);
       const weight = unroundedCarriedWeight(rpg);
       const carried = round2(weight);
       const max = services.maxEncumbrance(p);
-      return { carried, max, over: carried > max, sinks: weight * 4 > 250 };
+      return { carried, max, over: carried > max, sinks: sinksAtWeight(weight) };
     },
     /** True when `kg` more fits under the limit (pickups, purchases and rewards are refused otherwise). */
     canCarry: (p, kg) => carriedWeight(rpgOf(p)) + Math.max(0, Number(kg) || 0) <= services.maxEncumbrance(p),

@@ -655,7 +655,9 @@ export function install(ctx) {
   function characterTraversal(p) {
     const ch = p.rpg?.character;
     const career = careerOf(ch);
-    return traversalTraits(ch?.race, career, p.rpg ? improvedTalents(p, career) : []);
+    // Only Athleticism can improve traversal, and only if the career already grants it.
+    const athletic = career.advantages.some((a) => a.key === 'athleticism');
+    return traversalTraits(ch?.race, career, athletic ? improvedTalents(p, career) : []);
   }
 
   /**
@@ -862,12 +864,12 @@ export function install(ctx) {
       rolls: (ch.draft?.className === career.name ? ch.draft.rolls : 0) + 1,
     };
     return { attributeBase, bonusPool, skillBase };
-  });
+  }, { tracked: true });
 
   ctx.onAction('character.cancel', (p) => {
     const ch = requireCharacter(p);
     ch.draft = null;
-  });
+  }, { tracked: true });
 
   ctx.onAction('character.create', (p, args = {}) => {
     const ch = requireCharacter(p);
@@ -1013,12 +1015,12 @@ export function install(ctx) {
     ch.oghmaBonus = 0;
     recomputeMaxima(p);
     ctx.notify(p, { kind: 'attributesRaised', text: 'Your attributes have improved.' });
-  });
+  }, { tracked: true });
 
   ctx.onAction('character.clearRecent', (p) => {
     const ch = requireCharacter(p);
     ch.recentlyRaised = [];
-  });
+  }, { tracked: true });
 
   return { careers, normalize, raiseSkills, careerOf };
 }

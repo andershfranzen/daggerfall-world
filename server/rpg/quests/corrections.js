@@ -3,7 +3,58 @@
 // Each entry adjusts decompiled source logic using the installed script references and individual QBN symbols.
 // The quest report lists these corrections. All text still comes from the files supplied by the operator.
 
+// DFU Q0C00Y03 explicitly latches arrival. O0B30Y16 has the same
+// state graph: the escort is dropped at the destination, payment is back
+// at the giver, and the original continuous visit condition cannot do both.
+const escortArrival = {
+  note: 'Retain the completed escort after leaving the destination, as in the DFU Q0C00Y03 correction.',
+  adapt: lines => lines.flatMap(line => {
+    if (line === '\tdrop _P.01_ face') return [line, '\tstart task _S.07_'];
+    if (line === '_S.07_ task:') return ['variable _S.07_'];
+    return line === '\twhen _S.01_' ? [] : [line];
+  }),
+};
+
 export const CORRECTIONS = Object.freeze({
+  // Keep the installed QRC as the evidence for these local repairs. They
+  // are not claims about the behavior of the original executable.
+  B0C00Y13: {
+    // The pinned script explicitly uses a house. Its removed location
+    // instruction is still preserved separately as an unknown in our decode.
+    note: 'Use a local house for the infestation as in DFU B0C00Y13, instead of any building.',
+    adapt: lines => lines.map(line => line === 'Place _L.00_ local random' ? 'Place _L.00_ local house' : line),
+  },
+  M0B40Y30: {
+    // The rescue already gives the gold and gem with "get item". A second
+    // "give pc" would pay twice or show the guard duty ending (QRC 1004).
+    note: 'QRC 1060 and 1063 credit the successful rescue. Count the racewon ending as success without changing its rewards.',
+    successfulEndTask: 'racewon',
+  },
+  N0B50Y25: {
+    note: 'QRC 1002, 1010–1014 and 1004 require collecting the gem, using it at the site, defeating the summon and reporting back before expiry.',
+    adapt: lines => lines.map(line => {
+      if (line === '\ttake _I.00_ from pc') return '\tget item _I.00_';
+      if (line === '\twhen _S.08_ and _S.09_ and _S.00_ and _S.00_') return '\twhen _S.08_ and _S.09_ and not _S.00_';
+      return line;
+    }),
+  },
+  L0B71Y17: {
+    note: 'The rogue’s letter goes directly into the journal. Reading it there reveals the hideout described in QRC 1016.',
+    adapt: lines => lines.flatMap(line => {
+      if (line === '\tgive item _I.00_ to _F.01_') return [line, '\t_I.00_ used do _S.05_'];
+      return line === '\tclicked item _I.00_' ? [] : [line];
+    }),
+  },
+  B0B20Y19: {
+    note: 'QRC 1004 acknowledges mission completion after the five kills and return. Mark success without adding an item or gold.',
+    adapt: lines => lines.flatMap(line => line === '\twhen _S.02_ and _S.01_' ? [line, '\tgive pc nothing'] : [line]),
+  },
+  Q0C00Y03: escortArrival,
+  O0B30Y16: escortArrival,
+  C0B3XY09: {
+    note: 'An inverted injury check must not select the bargain after the player declined it (DFU C0B3XY09).',
+    adapt: lines => lines.filter((line, i) => line !== '\tinjured _F.00_' || lines[i - 1] !== '\tend quest'),
+  },
   B0B70Y16: {
     note: 'The Dragonslayer uses a Dragon’s Den (QBN dungeon type 14 and the reference script’s dungeon14 only).',
     adapt: (lines) => lines.map((line) => line === 'Place _L.00_ remote dungeon14' ? `${line} only` : line),

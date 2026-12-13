@@ -26,7 +26,7 @@ import { ModelLibrary, buildScene, placedDoors, placeDoor, mul, point, DOOR_TYPE
 import { graveyardAccess, GRAVEYARD_ACCESS, isMantellan } from './dungeonAccess.js';
 import {
   subRecordFrame, rmbModelMatrix, miscModelMatrix, interiorLayout, interiorLanding, dungeonLayout, hasInterior,
-  closest, EXTERIOR_LANDING, RDB_SIDE, roomBeds, shopShelves, SHOP_BUILDING_TYPES,
+  closest, EXTERIOR_LANDING, RDB_SIDE, roomBeds, shopShelves, SHOP_BUILDING_TYPES, MARKER,
 } from './layout.js';
 
 export { DOOR_TYPE, WorldDataError };
@@ -199,6 +199,9 @@ export async function locationPortals(data, { region, location }, spawnLocal, { 
           record: sub.index,
           buildingType: entry.buildingType,
           factionId: entry.factionId,
+          // A quest offer needs a usable site before the player visits this interior.
+          hasQuestMarker: sub.interior.flats.some((f) => f.archive === 199 &&
+            (f.record === MARKER.QUEST_SPAWN || f.record === MARKER.QUEST_ITEM)),
           quality: entry.quality,
           beds: entry.buildingType === 15 ? roomBeds(sub) : [],
           shelves: SHOP_BUILDING_TYPES.has(entry.buildingType) ? await shopShelves(data.lib, lay.placements) : [],
@@ -323,7 +326,7 @@ export function encounterSites(lay, dungeon) {
 }
 
 /** Load a building interior scene for `interior:` location id. */
-export async function loadInterior(data, locationId) {
+export async function loadInterior(data, locationId, { geometryOnly = false } = {}) {
   const p = parseLocation(locationId);
   if (!p || p.kind !== 'interior') throw new WorldDataError(`"${locationId}" is not an interior location`);
   const info = await locationInfo(data, p.region, p.location);
@@ -333,7 +336,7 @@ export async function loadInterior(data, locationId) {
   const sub = block.subRecords[p.record];
   if (!sub) throw new WorldDataError(`${block.name} has no building record ${p.record}`);
   const lay = await interiorLayout(data.lib, sub, block.blockIndex, p.record);
-  const scene = await buildScene(data.lib, lay.placements, { climateBase: info.climateBase, label: `${loc.name} interior` });
+  const scene = await buildScene(data.lib, lay.placements, { geometryOnly, climateBase: info.climateBase, label: `${loc.name} interior` });
   const building = (NAMED_BUILDINGS.has(sub.building.buildingType)
     ? (await buildingsFor(data, info)).get(buildingPortalId(p.bx, p.by, p.record)) : null) ?? sub.building;
   return finishScene(scene, lay, {
@@ -351,14 +354,14 @@ export async function loadInterior(data, locationId) {
 }
 
 /** Load the dungeon scene of a location (`dungeon:` id, or region/location names). */
-export async function loadDungeon(data, locationId) {
+export async function loadDungeon(data, locationId, { geometryOnly = false } = {}) {
   const p = parseLocation(locationId);
   if (!p || p.kind !== 'dungeon') throw new WorldDataError(`"${locationId}" is not a dungeon location`);
   const info = await locationInfo(data, p.region, p.location);
   if (!info.dungeon) throw new WorldDataError(`${info.loc.name} has no dungeon`);
   const blocks = await dungeonBlocks(data, info.dungeon);
   const lay = dungeonLayout(blocks);
-  const scene = await buildScene(data.lib, lay.placements, { climateBase: null, label: info.dungeon.dungeonName });
+  const scene = await buildScene(data.lib, lay.placements, { geometryOnly, climateBase: null, label: info.dungeon.dungeonName });
   const entry = dungeonEntry(lay, scene.doors.filter((d) => !lay.placements[d.placement].actionDoor), info.dungeon);
   return finishScene(scene, lay, {
     kind: 'dungeon',
@@ -439,7 +442,7 @@ export function portalSpecs(portals) {
       }),
       exits: b.exits,
       meta: { block: b.block, record: b.record, buildingType: b.buildingType, buildingName: b.name || null,
-        factionId: b.factionId, regionIndex: portals.regionIndex, quality: b.quality, beds: b.beds, shelves: b.shelves ?? [], encounters: [] },
+        factionId: b.factionId, hasQuestMarker: b.hasQuestMarker, regionIndex: portals.regionIndex, quality: b.quality, beds: b.beds, shelves: b.shelves ?? [], encounters: [] },
     });
   }
   if (portals.dungeon?.exits.length && portals.dungeon.doors.length) {

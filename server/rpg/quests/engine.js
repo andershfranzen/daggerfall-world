@@ -8,7 +8,15 @@
 
 import { parseWhen } from './actions.js';
 import { key } from './script.js';
-import { MSG, FOE_BY_NAME, MOBILES, PLACE_TYPES, PERMANENT_PLACES } from './tables.js';
+import { MSG, FOE_BY_NAME, MOBILES, PLACE_TYPES, PERMANENT_PLACES, FACTION_GROUPS, buildingTypeName } from './tables.js';
+
+/** AddDialog and true-name macros expose a resource previously hidden by DialogLink. */
+export function revealTopic(inst, kind, key) {
+  const hidden = inst.hiddenTopics;
+  if (hidden) delete hidden[key];
+  const topics = (inst.dialog ??= []);
+  if (!topics.some(x => x.kind === kind && x.key === key)) topics.push({ kind, key });
+}
 
 /** Small deterministic PRNG (mulberry32) whose state lives in the instance. */
 export function nextRandom(inst) {
@@ -54,8 +62,8 @@ export function analyseQuest(def, { artifact = null } = {}) {
       else {
         const t = r.types.map((x) => PLACE_TYPES.get(x));
         if (t.some((x) => !x)) unsupported.push(`place ${r.symbol}: unknown type ${r.types.join(',')}`);
-        // Remote dungeons follow Place.SelectRemoteDungeonSite, local ones the dungeon of the giver's own town
-        // (Place.SetupLocalSite); wilderness location classes do not run yet.
+        // Both local and remote dungeon declarations can bind to regional sites.
+        // Wilderness location classes do not run yet.
         else if (t.some((x) => x.p1 === 2)) unsupported.push(`place ${r.symbol}: ${r.scope} ${r.types.join(',')} (this kind of site is not available)`);
       }
     } else if (r.kind === 'foe') {
@@ -75,6 +83,7 @@ export function analyseQuest(def, { artifact = null } = {}) {
   // People and foes placed inside a random dungeon stand on its quest spawn markers (199/11, server/rpg/quests.js).
   for (const t of def.tasks) {
     for (const a of t.actions) {
+      if (a.name === 'createNpcAt' && def.resources.get(key(a.args.place))?.kind !== 'place') unsupported.push(`${t.symbol}: ${a.source} (no such place)`);
       if ((a.name === 'placeFoe' || a.name === 'placeNpc') && !def.resources.has(key(a.args.person ?? a.args.foe))) unsupported.push(`${t.symbol}: ${a.source} (no such ${a.name === 'placeFoe' ? 'foe' : 'person'})`);
       if (a.status === 'unsupported') unsupported.push(`${t.symbol}: ${a.source}`);
       else if (a.status === 'approx') approximations.push(`${t.symbol}: ${a.source}`);
@@ -102,7 +111,11 @@ function clockMinutes(res, inst, host, def) {
   else if (b !== null && b > a) total = randInt(inst, a, b);
   else total = a;
   // Classic flag 16 / zero-length clock types 1+: duration follows travel time to the quest's places.
-  const travelBased = (res.flag & 16) === 16 || (total === 0 && (res.flag & 1) === 1 && res.rangeMax > 0);
+  // Clock.cs documents types 2-5 as destination timers. Some compiled
+  // deliveries set bit 1 instead of bit 0 (R0C11Y03, R0C20Y22). Without
+  // an explicit duration they need the same travel estimate, not one minute.
+  const destination = res.rangeMax >= 2 && res.rangeMax <= 5 && (res.flag & 2);
+  const travelBased = (res.flag & 16) === 16 || (total === 0 && (destination || ((res.flag & 1) && res.rangeMax > 0)));
   if (travelBased) {
     const places = [...def.resources.values()].filter((r) => r.kind === 'place');
     // A special-quest correction may pin one clock to the first place (U0C00Y00 `_S.07_`, special/quests.js).
@@ -142,7 +155,7 @@ export function assignHome(inst, k) {
   if (!p || p.questor || p.individual !== undefined || p.destroyed || p.location || p.place || !p.home) return false;
   const hk = `home.${k}`;
   // Home sites use the exterior town even when the giver stood indoors (bindPlaces moves them out too).
-  inst.places[hk] ??= { location: p.home, building: p.homeBuilding ?? 'public', scope: p.remote ? 'remote' : 'local', home: true };
+  inst.places[hk] ??= { location: p.home, building: p.homeBuilding ?? p.preferredHome ?? 'house', scope: p.remote ? 'remote' : 'local', home: true };
   p.location = inst.places[hk].location;
   p.place = hk;
   p.atHome = true;
@@ -198,9 +211,9 @@ export function createInstance(def, { uid, seed, giver, host, now, source }) {
       continue;
     }
     if (PLACE_TYPES.get(r.types[0])?.p1 === 1) {
-      // Remote dungeon (Place.SelectRemoteDungeonSite): a dungeon of the player's region; local: the dungeon of the
-      // giver's own town (null when it has none, and the quest is not offered there). Markers bind later.
-      const d = (r.scope === 'local' ? host.localDungeon?.(inst, giver) : host.remoteDungeon?.(inst, r)) ?? null;
+      // A local dungeon can be a spare hideaway outside the giver's town
+      // (Place.SetupLocalSite). Both paths pass the requested type to the host.
+      const d = (r.scope === 'local' ? host.localDungeon?.(inst, giver, r) : host.remoteDungeon?.(inst, r)) ?? null;
       inst.places[r.key] = { location: d?.location ?? null, interior: d?.interior ?? null, dungeon: true, building: null, scope: r.scope, noBuilding: true, ...(r.scope === 'local' ? { local: true } : {}) };
       continue;
     }
@@ -217,18 +230,28 @@ export function createInstance(def, { uid, seed, giver, host, now, source }) {
         // is only spawned when a task places them somewhere else.
         inst.people[r.key] = {
           name: ind.name, gender: ind.gender ?? 'male', individual: ind.factionId, faction: ind.factionId, sprite: ind.sprite ?? null,
-          remote: !!r.remote, location: null, home: null, hidden: false, destroyed: false,
+          remote: !!r.remote, location: null, home: null, hidden: false, destroyed: false, atHome: !!r.atHome,
         };
       } else {
-        const gender = r.gender ?? (nextRandom(inst) < 0.5 ? 'male' : 'female');
+        const rolled = r.gender ?? (nextRandom(inst) < 0.5 ? 'male' : 'female');
+        const coven = (r.by === 'faction_code' && r.value === '-2.8') ||
+          (r.by === 'factiontype' && String(r.value).toLowerCase() === 'witches_coven');
+        const gender = coven || r.factionId === 512 ? 'female' : rolled;
+        // Person.AssignHomeTown maps occupational groups to the corresponding
+        // building, with a residence as fallback. Special scripts can pin a venue.
+        const group = r.by === 'group' && FACTION_GROUPS.get(String(r.value).toLowerCase());
+        const preferredHome = group && group.p3 === 0 && group.p2 >= 0 && group.p2 <= 20
+          ? buildingTypeName(group.p2) : 'house';
         inst.people[r.key] = {
           name: r.by === 'named' ? String(r.value).replace(/_/g, ' ') : host.makeName(inst, gender),
           gender, remote: !!r.remote, location: null,
-          home: r.remote ? host.remoteTown(inst, r.homeBuilding ? { types: [r.homeBuilding] } : null) : giver?.location ?? host.location(),
+          preferredHome,
+          home: r.remote ? host.remoteTown(inst, { types: [r.homeBuilding ?? preferredHome] }) : giver?.location ?? host.location(),
           ...(r.homeBuilding ? { homeBuilding: r.homeBuilding } : {}),
           hidden: false, destroyed: false,
           faction: host.factionFor?.(r, inst) ?? (r.factionId ?? giver?.faction ?? null),
         };
+        host.personAppearance?.(r, inst.people[r.key]);
         assignHome(inst, r.key);
       }
     } else if (r.kind === 'foe') {
@@ -281,7 +304,10 @@ export function updateQuest(def, inst, host, now) {
   // Global-linked tasks read the player's global variable (Task.GetTriggerValue).
   for (const [k, g] of run.globals) {
     const ts = inst.tasks[k];
-    if (ts && host.global) ts.t = !!host.global(g);
+    // Prompt.OnButtonClick starts the selected task. Commit a linked
+    // global before reading it back, including a choice restored from JSON.
+    if (ts?.chosen) setTrigger(run, ts, true);
+    else if (ts && host.global) ts.t = !!host.global(g);
   }
   // Clocks first (Quest.Update ticks resources before tasks).
   for (const [k, c] of Object.entries(inst.clocks)) {
@@ -301,7 +327,10 @@ export function updateQuest(def, inst, host, now) {
   }
   // Clicks that no task consumed do not linger.
   for (const p of Object.values(inst.people)) p.clicked = false;
-  for (const it of Object.values(inst.items)) it.clicked = false;
+  for (const it of Object.values(inst.items)) {
+    it.clicked = false;
+    if (it.useClicked) { delete it.useClicked; delete it.useTask; }
+  }
   if (inst.status === 'active' && !inst.endTicks && !inst.prompt && Array.isArray(inst.promptQueue) && inst.promptQueue.length) {
     inst.prompt = inst.promptQueue.shift();
     if (!inst.promptQueue.length) delete inst.promptQueue;
@@ -333,7 +362,8 @@ function setTrigger(run, ts, value, t) {
   if (!value) {
     // Clearing a task rearms its actions (ActionTemplate.RearmAction).
     t?.actions.forEach((a, i) => {
-      if (ts.a[i]?.c && a.rearm) ts.a[i] = { c: false };
+      if (a.name === 'playSound' && ts.t === false && ts.p) ts.a[i] = { c: false, next: run.now + a.args.minutes };
+      else if (ts.a[i]?.c && a.rearm) ts.a[i] = { c: false };
     });
   }
 }
@@ -367,6 +397,14 @@ function updateTask(run, t, ts) {
     const a = t.actions[i];
     const st = (ts.a[i] ??= { c: false });
     if (st.c) continue;
+    // A yes answer is the second half of a paid conversation. The
+    // click has already been consumed, but the cost still applies.
+    if (chosen && a.name === 'clickedNpcGold') {
+      if (!payOrRedirect(run, a.args)) {
+        setTrigger(run, ts, false, t);
+        return;
+      }
+    }
     if (!chosen && ((a.kind === 'trigger' && !ts.t) || a.always)) {
       if (a.always && !ranPrimary) {
         setTrigger(run, ts, check(run, a, st, ts), t);
@@ -384,6 +422,8 @@ function updateTask(run, t, ts) {
       if (run.brk) return;
     }
   }
+  // Task.Update checks termination after the actions. A monitor gets
+  // its first pass even when startup already set its target.
   if (t.type === 'persist') {
     if (isSet(run, t.target)) setTrigger(run, ts, false, t);
     else t.actions.forEach((a, i) => { if (ts.a[i].c && a.rearm) ts.a[i] = { c: false }; });
@@ -432,6 +472,15 @@ function say(run, ref) {
   if (id) run.host.message(run.inst, id);
 }
 
+// QBN 0x47 sets one outcome and clears the other, including on a later
+// successful attempt after the character could not afford the first one.
+function payOrRedirect(run, g) {
+  const paid = run.host.takeGold(run.inst, g.gold);
+  if (paid) clearTask(run, g.otherwise);
+  else startTask(run, g.otherwise);
+  return paid;
+}
+
 function check(run, a, st, ts) {
   const { inst } = run;
   const g = a.args;
@@ -441,7 +490,7 @@ function check(run, a, st, ts) {
     case 'clickedNpc': {
       if (ts.t) return true;
       const p = inst.people[key(g.person)];
-      if (!p?.clicked) return false;
+      if (!p?.clicked || (a.requiresAny && !a.requiresAny.some(k => isSet(run, k)))) return false;
       say(run, g.say);
       run.rearm.add(key(g.person));
       return true;
@@ -450,9 +499,7 @@ function check(run, a, st, ts) {
       const p = inst.people[key(g.person)];
       if (!p?.clicked) return false;
       run.rearm.add(key(g.person));
-      if (run.host.takeGold(inst, g.gold)) return true;
-      startTask(run, g.otherwise);
-      return false;
+      return payOrRedirect(run, g);
     }
     case 'clickedIndividual': {
       if (ts.t) return true;
@@ -465,7 +512,7 @@ function check(run, a, st, ts) {
       if (ts.t) return true;
       const it = inst.items[key(g.item)];
       if (!it?.clicked) return false;
-      it.clicked = false;
+      // ClickedItem leaves the flag available to sibling tasks during this update.
       say(run, g.say);
       return true;
     }
@@ -515,7 +562,7 @@ function check(run, a, st, ts) {
     }
     case 'dailyFrom': {
       const m = ((run.now % DAY) + DAY) % DAY;
-      return g.from <= g.to ? m >= g.from && m < g.to : m >= g.from || m < g.to;
+      return g.from <= g.to ? m >= g.from && m <= g.to : m >= g.from || m <= g.to;
     }
     default:
       note(run, a);
@@ -595,6 +642,7 @@ function perform(run, a, st, t) {
         }
         // GiveItem.cs: the foe receives the item and, if the player is holding it, it leaves their inventory.
         if (it.held || it.given) host.reclaimItem?.(inst, k);
+        delete it.corpse;
         it.holder = key(g.target);
         it.held = false;
         it.given = false;
@@ -604,6 +652,7 @@ function perform(run, a, st, t) {
       return done();
     }
     case 'endQuest':
+      if (run.def.successfulEndTask === key(t.symbol)) inst.success = true;
       say(run, g.say);
       run.brk = true;
       done();
@@ -611,16 +660,21 @@ function perform(run, a, st, t) {
       return undefined;
     case 'startTimer': {
       const c = inst.clocks[key(g.clock)];
-      if (c && !c.running) {
+      // Clock.StartTimer resumes a stopped timer and ignores a finished one.
+      if (c && !c.running && !c.done) {
         c.running = true;
-        c.done = false;
-        c.endAt = run.now + c.total;
+        c.endAt = run.now + (c.remaining ?? c.total);
+        delete c.remaining;
       }
       return done();
     }
     case 'stopTimer': {
       const c = inst.clocks[key(g.clock)];
-      if (c) c.running = false;
+      if (c?.running) {
+        c.remaining = Math.max(0, c.endAt - run.now);
+        c.running = false;
+        c.endAt = null;
+      }
       return done();
     }
     case 'startTask': startTask(run, g.task); return done();
@@ -640,12 +694,22 @@ function perform(run, a, st, t) {
       startTask(run, pick);
       return done();
     }
+    case 'createNpcAt': {
+      // The legacy site reservation has no person operand. A later placement uses this same site.
+      const pl = inst.places[key(g.place)];
+      if (pl) pl.reserved = true;
+      host.placed(inst);
+      return done();
+    }
     case 'placeNpc': {
       const p = inst.people[key(g.person)];
       const place = key(g.place);
       const pl = inst.places[place];
-      if (p && pl) {
-        if (p.place !== place || (g.marker != null && p.marker !== g.marker)) delete p.spawnAt;
+      if (p && pl && !p.destroyed && !(p.individual !== undefined && p.atHome)) {
+        p.hidden = false;
+        p.atHome = false;
+        pl.markerPreference ??= { kind: 'spawn', index: g.marker ?? null };
+        if (p.place !== place || (p.marker ?? null) !== (g.marker ?? null)) delete p.spawnAt;
         p.location = pl.location;
         p.place = place;
         p.marker = g.marker ?? null;
@@ -657,7 +721,13 @@ function perform(run, a, st, t) {
     }
     case 'createNpc': {
       const p = inst.people[key(g.person)];
-      if (p && !p.location) p.location = p.home ?? host.location();
+      if (p?.home && !p.questor && p.individual === undefined && !p.destroyed && !p.atHome) {
+        delete p.spawnAt;
+        delete p.marker;
+        delete p.place;
+        p.location = null;
+        assignHome(inst, key(g.person));
+      }
       host.placed(inst);
       return done();
     }
@@ -666,8 +736,10 @@ function perform(run, a, st, t) {
       const place = key(g.place);
       const pl = inst.places[place];
       if (f && pl) {
-        if (f.place !== place || (g.marker != null && f.marker !== g.marker)) delete f.spawnAt;
+        pl.markerPreference ??= { kind: 'spawn', index: g.marker ?? null };
+        if (f.place !== place || (f.marker ?? null) !== (g.marker ?? null)) delete f.spawnAt;
         delete f.ambushAt;
+        delete f.waves;
         f.location = pl.location;
         f.place = place;
         f.marker = g.marker ?? null;
@@ -680,6 +752,8 @@ function perform(run, a, st, t) {
       const it = inst.items[key(g.item)];
       const pl = inst.places[key(g.place)];
       if (it && pl && !it.held) {
+        pl.markerPreference ??= { kind: 'item', index: g.marker ?? null };
+        delete it.corpse;
         it.location = pl.location; it.place = key(g.place); it.marker = g.marker ?? null; it.markerAt = null;
         it.handedOver = false;
       }
@@ -718,25 +792,38 @@ function perform(run, a, st, t) {
       // anywhere. A successful roll stays pending until it can be placed, and no new spawn event is rolled meanwhile
       // (spawnInProgress). The counter advances once the spawn has been placed.
       const deploy = () => {
+        // A blocked or still-loading scene keeps the successful roll pending.
+        // Do not advance the count or announce the encounter until it fits.
+        const at = host.ambushPosition?.(inst, key(g.foe));
+        if (at === null) { st.pending = true; return; }
         st.pending = false;
         st.count++;
+        // Keep surviving waves at their original encounter sites after a scene change.
+        const waves = (f.waves ??= f.ambush && f.ambushAt
+          ? { [f.ambush - 1]: { location: f.location, at: f.ambushAt } } : {});
         f.location = host.location();
         f.place = null;
         delete f.spawnAt;
-        f.ambushAt = host.ambushPosition?.();
-        f.removed = false;
+        f.ambushAt = at;
+        waves[f.ambush || 0] = { location: f.location, at: f.ambushAt };
         f.ambush = (f.ambush || 0) + 1;
-        if (g.msg) say(run, g.msg);
+        // CreateFoe uses ShowMessagePopup(oncePerQuest: true). The bounded
+        // journal can evict old entries, so keep the seen IDs on the instance.
+        if (g.msg && !inst.ambushMessages?.includes(g.msg)) {
+          (inst.ambushMessages ??= []).push(g.msg);
+          say(run, g.msg);
+        }
         host.placed(inst);
       };
       const canPlace = () => !g.send || host.inTown(); // inTown: the location's exterior is a MAPS location (town or site)
       if (st.pending) {
-        if (canPlace()) deploy();
+        if (f.removed) st.pending = false;
+        else if (canPlace()) deploy();
         return undefined;
       }
       if (run.now >= st.last + g.minutes) {
         st.last = run.now;
-        if (nextRandom(inst) * 100 < g.chance) {
+        if (nextRandom(inst) * 100 < g.chance && !f.removed) {
           if (canPlace()) deploy();
           else st.pending = true;
         }
@@ -746,7 +833,10 @@ function perform(run, a, st, t) {
     case 'restrainFoe':
     case 'unrestrainFoe': {
       const f = inst.foes[key(g.foe)];
-      if (f) f.restrained = g.restrained;
+      if (f && f.restrained !== g.restrained) {
+        f.restrained = g.restrained;
+        delete f.provoked;
+      }
       host.placed(inst);
       return done();
     }
@@ -757,11 +847,16 @@ function perform(run, a, st, t) {
       if (host.reputation(inst, key(g.person)) > g.amount) startTask(run, g.task);
       return undefined;
     case 'reveal':
-      host.reveal(inst, key(g.place));
+      if (host.reveal(inst, key(g.place), g.readMap) === false) return undefined;
       return done();
     case 'itemUsedDo': {
       const it = inst.items[key(g.item)];
-      if (it) { it.useTask = g.task; if (g.say) it.useSay = messageId(g.say); }
+      if (!it) return done();
+      // ItemUsedDo.Update watches the item while this task is active. Several
+      // instructions can watch one use (M0B00Y17, N0B40Y07).
+      if (!it.useClicked) { it.useTask = g.task; return; }
+      startTask(run, g.task);
+      say(run, g.say);
       return done();
     }
     case 'haveItem':
@@ -771,7 +866,7 @@ function perform(run, a, st, t) {
       host.permanentItem?.(inst, key(g.item));
       return done();
     case 'revealAt':
-      host.revealAt?.(inst, key(g.place), g.region, g.mapId);
+      if (host.revealAt?.(inst, key(g.place), g.region, g.mapId, g.readMap) === false) return undefined;
       return done();
     case 'npcAtHome': {
       const p = inst.people[key(g.person)];
@@ -780,9 +875,14 @@ function perform(run, a, st, t) {
         if (p.individual !== undefined) {
           if (p.location) host.individualAway?.(inst, p.individual, false);
           p.location = null; // the authored record is the person to meet
-        } else if (!p.questor) p.location = p.home ?? host.location();
+        } else if (p.questor) {
+          p.moved = false;
+          p.location = inst.giver?.location;
+        } else p.location = null;
         delete p.place;
         delete p.spawnAt;
+        delete p.marker;
+        assignHome(inst, key(g.person));
       }
       host.placed(inst);
       return done();
@@ -793,7 +893,7 @@ function perform(run, a, st, t) {
     case 'castOnFoe': {
       const f = inst.foes[key(g.foe)];
       if (f) {
-        f.spells = [...new Set([...(f.spells ?? []), g.spell])];
+        (f.spells ??= []).push(g.spell);
         host.castOnFoe?.(inst, key(g.foe), g.spell);
       }
       return done();
@@ -852,20 +952,14 @@ function perform(run, a, st, t) {
       return done();
     }
     case 'playSound': {
-      // PlaySound: plays when the task fires, then every N minutes until M plays. The schedule lives in the task's
-      // action state (st), so it survives a save or restart and stops with the task or the quest.
-      const times = Math.max(1, g.times);
-      st.played ??= 0;
-      if (st.played === 0 || (g.minutes > 0 && run.now >= st.next)) {
-        st.played++;
-        st.next = run.now + g.minutes;
-        host.sound?.(inst, { sound: g.sound });
-      }
-      if (st.played >= times) {
-        delete st.played;
-        delete st.next;
-        return done();
-      }
+      // PlaySound.CreateNew starts the interval at quest creation. Clearing a task rearms
+      // its schedule. Retain the owner's playback count across reconnects.
+      st.next ??= (inst.startedAt ?? run.now) + g.minutes;
+      if (run.now < st.next) return;
+      st.played = (st.played ?? 0) + 1;
+      st.next = run.now + Math.max(1, g.minutes);
+      host.sound?.(inst, { sound: g.sound });
+      if (g.times > 0 && st.played >= g.times) return done();
       return undefined;
     }
     case 'playSong':
@@ -875,9 +969,11 @@ function perform(run, a, st, t) {
     case 'dialogLink': {
       const refs = g.refs.map((r) => ({ kind: r.kind, key: key(r.symbol) }));
       if (a.name === 'addDialog') {
-        const topics = (inst.dialog ??= []);
-        for (const r of refs) if (!topics.some((x) => x.kind === r.kind && x.key === r.key)) topics.push(r);
-      } else if (refs.length > 1) {
+        for (const r of refs) revealTopic(inst, r.kind, r.key);
+      } else if (refs.length) {
+        const hidden = (inst.hiddenTopics ??= {});
+        for (const r of refs) hidden[r.key] = true;
+        if (refs.length === 1) return done();
         const links = (inst.dialogLinks ??= []);
         const sig = JSON.stringify(refs);
         if (!links.some((l) => JSON.stringify(l) === sig)) links.push(refs);
@@ -887,8 +983,8 @@ function perform(run, a, st, t) {
     case 'rumorMill': {
       const id = messageId(g.id);
       const rumours = (inst.rumours ??= []);
-      // Text resolved once (like log entries), so reading rumours later never advances the instance's PRNG.
-      if (id && !rumours.some((r) => r.id === id)) rumours.push({ id, text: host.text(inst, id) ?? '' });
+      // TalkManager stores unexpanded variants. A linked name remains private until heard.
+      if (id && !rumours.some((r) => r.id === id)) rumours.push({ id });
       return done();
     }
     case 'muteNpc': {
@@ -988,7 +1084,16 @@ export function answerPrompt(def, inst, yes) {
 export function useItem(def, inst, itemKey) {
   const it = inst.items[itemKey];
   if (!it?.useTask) return false;
-  const ts = inst.tasks[key(it.useTask)];
-  if (ts && !ts.d) ts.t = true;
+  // Old saves completed the watcher on registration. Rearm its active
+  // instruction so that the saved letter can still trigger its task.
+  for (const t of def.tasks) {
+    const ts = inst.tasks[key(t.symbol)];
+    if (!ts?.t || ts.d) continue;
+    t.actions.forEach((a, i) => {
+      if (a.name === 'itemUsedDo' && key(a.args.item) === itemKey && a.args.task === it.useTask && ts.a[i]?.c) ts.a[i].c = false;
+    });
+  }
+  it.useClicked = true;
+  delete it.useSay;
   return true;
 }

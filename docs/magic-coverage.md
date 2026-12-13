@@ -8,12 +8,18 @@ The installed file yields 89 spell records, 12 hidden names and 91 classic effec
 
 | Classification | Count | Classic indices following `std:` |
 |---|---:|---|
-| Full | 44 | 3, 7, 8, 9, 14, 15, 16, 20, 24, 25, 27, 29, 31, 32, 33, 40, 51, 52, 53, 54, 55, 56, 57, 58, 58.1, 59, 60, 61, 64, 67, 71, 72, 74, 75, 76, 77, 78, 81, 90, 91, 94, 97, 98, 99 |
+| Full | 45 | 3, 7, 8, 9, 14, 15, 16, 20, 24, 25, 27, 29, 31, 32, 33, 40, 51, 52, 53, 54, 55, 56, 57, 58, 58.1, 59, 60, 61, 64, 67, 71, 72, 74, 75, 76, 77, 78, 81, 90, 91, 92, 94, 97, 98, 99 |
 | Tracked | 44 | 1, 2, 4, 5, 6, 10, 11, 12, 13, 17, 18, 19, 22, 23, 26, 28, 30, 34, 35, 36, 37, 38, 39, 41, 42, 44, 45, 46, 47, 49, 50, 62, 66, 73, 79, 80, 82, 83, 84, 85, 86, 87, 88, 89 |
 | Partial | 0 | — |
-| Unsupported by the spellbook | 1 | 92 |
+| Unsupported | 0 | — |
 
 “Full” means all components use an immediate or periodic state-changing handler. “Tracked” includes at least one lasting or armed effect and has an identified runtime consumer. These labels describe implementation paths. Playthrough coverage is recorded separately below. The census emits every spell’s record key, hidden flag, target, element and effects, plus every effect’s classic type and subtype. [Census implementation](../tools/classic-feature-gaps.mjs)
+
+The [independent cost comparison](fidelity.md#independent-comparison-without-dos) scored 704 calls across 88 records. Hidden record 79 has a zero magnitude divisor in its second effect. The standalone DFU formula throws in all eight tested modes for that record. The comparison keeps those eight raw results as exceptions and leaves them unscored.
+
+A separate check uses the pinned upstream conversion from classic records to live effect settings. That conversion raises each per-level divisor below one to one. The check runs the unmodified reference formula on those converted values for every record with a zero per-level divisor. Records 34, 36, 73 and 79 qualify, giving 32 calls. All 32 matched the project. For record 79, the eight costs range from 5 at skill 110 to 200 at skill 0, with 109 for the item maker. The other three records have the zero in an unused component, so their converted costs equal their raw scored costs. Upstream does not chain these two steps. The conversion feeds the live effect costs, and the raw formula reads the record directly. This check shows only that the project agrees with the formula once the divisor is defined. [Converter](https://github.com/Interkarma/daggerfall-unity/blob/3d85a283672a4955e32992097ea7719e896dbadb/Assets/Scripts/Game/MagicAndEffects/EntityEffectBroker.cs) · [Comparison](../tools/parity/dfu/check.mjs)
+
+The local [installed-data test](../test/rpg-magic.test.mjs) verifies that an ordinary player cannot learn it and the held-item service returns a finite charge. The original charge remains unknown.
 
 ## Effect consumers
 
@@ -34,7 +40,7 @@ The table exhausts the 91 keys. Attribute families each use Strength, Intelligen
 | Tracked | 4 | Light, Detect Enemy, Detect Treasure, Detect Magic | Light contributes to the local dungeon lighting radius. Detection sends the caster nearby markers for enemies, stocked treasure or actors carrying spell effects. The HUD compass uses the camera bearing and the Automap uses the current floor. Markers clear when the spell ends or the player changes location. [Lighting](../client/gameplay/atmosphere/light.js) · [Compass](../client/gameplay/magic/detection.js) · [Reference compass](https://github.com/Interkarma/daggerfall-unity/blob/3d85a283672a4955e32992097ea7719e896dbadb/Assets/Scripts/Game/UserInterface/HUDCompass.cs) |
 | Tracked | 4 | Open, Lock, Soul Trap, Comprehend Languages | A door spell waits for activation and uses the shared door lock. A successful Soul Trap roll at lethal damage fills the caster’s inventory gem or leaves the creature at 1 HP when no empty gem is carried. Comprehend Languages adds its chance setting to the combat language check. [Dungeon doors](../server/rpg/interiors/actions.js) · [Exterior access](../server/rpg/townServices/access.js) · [Reference Open](https://github.com/Interkarma/daggerfall-unity/blob/3d85a283672a4955e32992097ea7719e896dbadb/Assets/Scripts/Game/MagicAndEffects/Effects/Mysticism/Open.cs) · [Reference Soul Trap](https://github.com/Interkarma/daggerfall-unity/blob/3d85a283672a4955e32992097ea7719e896dbadb/Assets/Scripts/Game/Entities/EnemyEntity.cs) |
 | Applied | 1 | Create Item | The Spell Maker effect opens the classic 29-option picker after the cast. The inventory owns the equipment and its expiration. [Inventory](../server/rpg/inventory.js) · [Reference Create Item](https://github.com/Interkarma/daggerfall-unity/blob/3d85a283672a4955e32992097ea7719e896dbadb/Assets/Scripts/Game/MagicAndEffects/Effects/Mysticism/CreateItem.cs) |
-| Unsupported by the Spell Maker | 1 | Morph Self | Morph Self is a racial lycanthropy power with crafting station set to None in the reference. The conditions action handles transformation. [Conditions](../server/rpg/conditions.js) · [Reference Morph Self](https://github.com/Interkarma/daggerfall-unity/blob/3d85a283672a4955e32992097ea7719e896dbadb/Assets/Scripts/Game/MagicAndEffects/Effects/Illusion/MorphSelf.cs) |
+| Applied | 1 | Morph Self (unavailable in the Spell Maker) | Morph Self is a racial lycanthropy power with crafting station set to None in the reference. The conditions action handles transformation. [Conditions](../server/rpg/conditions.js) · [Reference Morph Self](https://github.com/Interkarma/daggerfall-unity/blob/3d85a283672a4955e32992097ea7719e896dbadb/Assets/Scripts/Game/MagicAndEffects/Effects/Illusion/MorphSelf.cs) |
 
 ## Reference details and multiplayer adaptations
 

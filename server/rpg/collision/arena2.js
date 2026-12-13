@@ -1,7 +1,7 @@
 // Builds collision geometry on the server from the operator's ARENA2 directory with the same
 // loader the browser renders from (client/world/town.js), so both sides share one layout,
 // scale and spawn. Files are opened lazily (fs.openAsBlob) and only the triangle positions
-// are kept: the texture atlas, UVs and colours are dropped as soon as the load returns.
+// are kept. Texture dimensions preserve identical triangle boundaries without building an atlas.
 import { openAsBlob, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadTown } from '../../../client/world/town.js';
@@ -56,12 +56,13 @@ export function arena2Loader(dataPath, services = {}) {
     if (services.interiors?.isInstance(location)) {
       const scene = await services.interiors.scene(location);
       return { world: worldFromTown(scene, {
+        spatialIndex: scene.spatialIndex,
         mechanismActive: (id) => services.interiors.mechanismActive(location, id),
       }), source: `ARENA2 ${scene.name}` };
     }
     const pixel = parseWildernessId(location);
     if (pixel) {
-      files ??= await arena2Files(dataPath);
+      if (!services.geometry) files ??= await arena2Files(dataPath);
       const pack = services.wilderness;
       await pack?.ready;
       const read = pack?.status?.().pack === 'ready' ? id => pack.scene(id) : () => null;
@@ -70,21 +71,28 @@ export function arena2Loader(dataPath, services = {}) {
         const d = read(id);
         if (d) neighbours.set(`${d.px},${d.py}`, d);
       }
-      const mesh = await buildWildernessScene({
-        files, location, descriptor: read(location), neighbours, models, geometryOnly: true,
-        loadAsset: services.wodAssets?.model, worldData: services.worldData?.ready ?? null,
-      });
-      const combined = await composeTownCollision(mesh, t => loadTown(files, {
-        region: t.regionIndex, location: t.index, worldData: services.worldData?.ready ?? null,
-      }));
-      const world = worldFromTown(combined, { cell: 6.4, mechanismActive });
+      const job = { location, descriptor: read(location), neighbours };
+      const { mesh, spatialIndex } = services.geometry
+        ? await services.geometry.wilderness(job)
+        : { mesh: await wildernessGeometry(files, job, services.wodAssets, services.worldData?.ready) };
+      const world = worldFromTown(mesh, { cell: 6.4, mechanismActive, spatialIndex });
       world.datum = mesh.wilderness.datum;
       return { world, source: 'ARENA2 wilderness geometry' };
     }
     const town = parseTownId(location);
     if (!town) throw new Error(`no exterior geometry for ${location}`);
-    files ??= await arena2Files(dataPath);
-    const t = await loadTown(files, { ...town, worldData: services.worldData?.ready ?? null });
-    return { world: worldFromTown(t, { mechanismActive }), source: `ARENA2 ${t.region}/${t.name}` };
+    const { mesh, spatialIndex } = services.geometry
+      ? await services.geometry.town(location)
+      : { mesh: await loadTown(files ??= await arena2Files(dataPath), { ...town, geometryOnly: true, worldData: services.worldData?.ready ?? null }) };
+    return { world: worldFromTown(mesh, { mechanismActive, spatialIndex }), source: `ARENA2 ${mesh.region}/${mesh.name}` };
   };
+}
+
+export async function wildernessGeometry(files, job, assets, worldData = null) {
+  const mesh = await buildWildernessScene({
+    files, ...job, models, geometryOnly: true, loadAsset: assets?.model, worldData,
+  });
+  return composeTownCollision(mesh, t => loadTown(files, {
+    region: t.regionIndex, location: t.index, worldData, geometryOnly: true,
+  }));
 }

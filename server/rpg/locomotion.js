@@ -17,7 +17,7 @@
 //
 // Services consumed (all optional): skillValue, effectiveAttribute / attributeValue, characterOf,
 // magicStatus (levitating, slowfall, jumping, climbing, waterWalking, waterBreathing, paralyzed),
-// characterTraversal (package 11), encumbrance (inventory swimming weight), encumbranceSpeed, mount.
+// characterTraversal (package 11), packSinks or encumbrance (inventory swimming weight), encumbranceSpeed, mount.
 
 import { maxBreath, normalizeMods } from '../../client/lib/locomotion.js';
 
@@ -69,7 +69,7 @@ export function install(ctx) {
       waterBreath: !!status.waterBreathing,
       paralyzed: !!status.paralyzed,
       encumbrance,
-      sinks: !!S.encumbrance?.(p)?.sinks,
+      sinks: !!(S.packSinks?.(p) ?? S.encumbrance?.(p)?.sinks),
       climbingBonus: trav.climbingBonus,
       swimmingBonus: trav.swimmingBonus,
       exertion: trav.exertionMultiplier,

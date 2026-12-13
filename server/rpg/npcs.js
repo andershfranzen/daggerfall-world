@@ -10,6 +10,7 @@ import {
   buyPrice, clampRep, compassWord, districtFor, eligibleToJoin, hash32, hasRoster, parseLocation, rankFor,
   rosterFor, sellPrice, skillValue, suggestSkills,
 } from './npcs/rules.js';
+import { parseTextRsc } from '../../client/gameplay/character/classic.js';
 import { parseFactionText } from '../../client/gameplay/npcs/factionFile.js';
 import { normaliseQuery } from '../../client/gameplay/npcs/conversation.js';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync } from 'node:fs';
@@ -24,7 +25,7 @@ import { cloneHolds, hydrateHolds, serializeHolds } from './economy/basket.js';
 import { loadTown } from '../../client/world/town.js';
 import { compassWord as compass } from './npcs/rules.js';
 import {
-  PATIENCE, TONES, TONE_LABELS, WEARY, cleanLearned, knows, learnPlace, localTale, react, refusalLine, socialGroup, unknownLine,
+  PATIENCE, TONES, TONE_LABELS, WEARY, cleanLearned, knows, learnPlace, localTale, questAnswer, react, refusalLine, socialGroup, unknownLine,
 } from './npcs/talk.js';
 
 export { TALK_RANGE } from './npcs/data.js';
@@ -76,9 +77,10 @@ export function install(ctx, options = {}) {
       const f = ov.townFrame(townId);
       if (f?.spawnLocal) return f.spawnLocal;
     }
+    if (services.geometry) return (await services.geometry.source(townId)).spawnLocal;
     townFiles ??= await arena2Files(ctx.dataPath);
     const rest = townId.slice(5), at = rest.indexOf('/');
-    const t = await loadTown(townFiles, { region: rest.slice(0, at), location: rest.slice(at + 1), worldData: await services.worldData?.ready });
+    const t = await loadTown(townFiles, { region: rest.slice(0, at), location: rest.slice(at + 1), sourceOnly: true, worldData: await services.worldData?.ready });
     return t.source.spawnLocal;
   };
   const hasBlocks = (dir) => {
@@ -466,6 +468,15 @@ export function install(ctx, options = {}) {
       gold: spendable(p),
       ...(s?.spymaster ? { spymaster: true } : {}),
     };
+    if (att !== 'hostile') {
+      const qt = questTalk(p);
+      if (!role.topics.includes('work') && qt?.questors?.some(q => matchesQuestNpc(e, q))) {
+        out.topics.unshift({ id: 'work', label: TOPIC_LABELS.work });
+      }
+      for (const t of qt?.topics ?? []) {
+        if (t.id && !t.hidden) out.topics.push({ id: t.id, label: `Tell me about ${t.name}.` });
+      }
+    }
     // "Where is …?": this speaker can name people and buildings of the town (npc.ask).
     if (att !== 'hostile' && places && (e.sourced || e.mobile) && role.topics.includes('directions') && !extra.noAsk) out.ask = true;
     // Tone of voice for information requests (news, rumours, directions, "Where is…").
@@ -638,6 +649,14 @@ export function install(ctx, options = {}) {
     ctx.notify(p, { kind: 'dialogue.end', npcId: s.npcId, silent: true });
   });
 
+  let questText;
+  function questResponses() {
+    if (questText === undefined) {
+      try { questText = parseTextRsc(readFileSync(ctx.dataFile('TEXT.RSC'))); }
+      catch { questText = null; } // optional operator data
+    }
+    return questText;
+  }
   const questTalk = (p) => (typeof services.quests?.talk === 'function' ? services.quests.talk(p) : null);
   const matchesQuestNpc = (e, who) => (who.entityId && who.entityId === e.id) || (who.individual != null && e.faction === who.individual);
 
@@ -652,7 +671,7 @@ export function install(ctx, options = {}) {
     const hall = e.guild && services.guilds ? services.guilds.greet(p, e) : [];
     const att = attitude(p, e);
     const promoted = e.guild ? checkPromotion(p, e.guild) : null;
-    let text = pick(LINES.greet[att], hash32(e.id + p.name));
+    let text = services.quests?.greeting?.(p, e.id) ?? pick(LINES.greet[att], hash32(e.id + p.name));
     if (promoted) text = `${fill(LINES.promote, { rank: promoted })} ${text}`;
     if (hall.length) text = `${hall.join(' ')} ${text}`;
     text = fill(text, vars(p, e));
@@ -674,6 +693,22 @@ export function install(ctx, options = {}) {
     if (hostile(p, e)) fail(`${e.name} refuses to speak with you.`);
     const qt = questTalk(p);
     if (qt?.muted?.some((m) => matchesQuestNpc(e, m))) fail(`${e.name} has nothing to say to you.`);
+    if (typeof topic === 'string' && topic.startsWith('quest:')) {
+      const subject = qt?.topics.find(t => t.id === topic && !t.hidden);
+      if (!subject) fail(`${e.name} has nothing to say about that.`);
+      const seed = hash32(e.id) + s.counter + Math.floor(ctx.now() / 600_000);
+      const answer = questAnswer(questResponses(), e, subject, s, attitude(p, e), seed);
+      // Do not evaluate a hidden hint (and reveal linked names) on a refusal.
+      const hint = answer.text.includes('%hnt') ? services.quests.answerTopic(p, topic, answer) : null;
+      if (hint) s.answeredInfo = true;
+      const fields = { key: subject.name, pcf: p.rpg.character?.name || p.name, hnt: hint, hnt2: hint };
+      let reply = answer.text.replace(/%(hnt2?|key|pcf)/g, (_, field) => fields[field] ?? '');
+      if (/%[a-z]/i.test(reply)) reply = hint || 'I know nothing more about that.';
+      s.counter++;
+      s.mode = 'talk';
+      s.lastText = reply;
+      return say(p, e, reply);
+    }
     const extraQuestor = !!qt?.questors?.some((q) => matchesQuestNpc(e, q));
     if (typeof topic !== 'string' || (!role.topics.includes(topic) && !(topic === 'work' && extraQuestor))) fail(`${e.name} has nothing to say about that.`);
     s.counter++;
@@ -685,9 +720,11 @@ export function install(ctx, options = {}) {
       text = refused;
       extra.noAsk = true;
     } else if (topic === 'news' || topic === 'rumours') {
-      const qRumours = topic === 'rumours' && qt?.rumours?.length ? qt.rumours.filter((r) => r.text) : [];
+      const qRumours = topic === 'rumours' && (!s.answeredInfo || s.spymaster) && qt?.rumours?.length ? qt.rumours.filter((r) => r.text || r.id) : [];
       if (qRumours.length) {
-        text = qRumours[seed % qRumours.length].text;
+        const rumour = qRumours[seed % qRumours.length];
+        text = rumour.text || services.quests.answerRumour(p, rumour.uid, Math.floor(seed / qRumours.length), rumour.id);
+        s.answeredInfo = true;
       } else {
         const tale = places && (e.sourced || e.mobile) ? taleFor(p, e, topic) : null;
         if (tale) {

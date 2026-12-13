@@ -24,9 +24,24 @@ test('installed quest sounds reach the player as playable DAGGER.SND records', {
   // Every installed play sound names an existing record.
   const ids = new Set();
   for (const q of cat.quests.values()) for (const t of q.def.tasks) for (const a of t.actions) if (a.name === 'playSound') ids.add(a.args.sound);
-  assert.deepEqual([...ids].sort((a, b) => a - b), [316, 319, 349, 386, 10160, 11146]);
+  assert.deepEqual([...ids].sort((a, b) => a - b), [19, 316, 319, 349, 386, 10160, 11146]);
   for (const id of ids) assert.ok(snd.indexOfId(id) >= 0, `record ${id} exists`);
 
+  // Only picking up Auriel's Bow runs the one-shot cue. Test a sibling
+  // branch too, and continue the bow branch from a serialized character.
+  for (const [item, expected] of [['i.00', []], ['i.01', [{ sound: 19 }]], ['i.02', []]]) {
+    const bow = cat.quests.get('B0B71Y03').def;
+    const sounds = [];
+    const fixture = new Proxy({ sound: (_, what) => sounds.push(what), text: () => '' }, { get: (o, k) => o[k] ?? (() => null) });
+    const instance = createInstance(bow, { uid: 'bow', seed: 1, giver: null, host: fixture, now: 0 });
+    instance.items[item].clicked = true;
+    updateQuest(bow, instance, fixture, 1);
+    const saved = JSON.parse(JSON.stringify(instance));
+    updateQuest(bow, saved, fixture, 2);
+    updateQuest(bow, saved, fixture, 3);
+    assert.deepEqual(sounds, expected, item);
+  }
+  assert.equal(snd.indexOfId(19), 17);
   // O0B2XY14 `_S.02_`: when _S.00_ and _S.13_ -> play sound 11146 every 1 minutes 1 times, through the real engine.
   const def = cat.quests.get('O0B2XY14').def;
   const heard = [];

@@ -34,6 +34,7 @@ import { hasFreeShipPassage, quoteJourney, normalizeOptions, presentationMs } fr
 import { loadWorldFromDir } from './travel/data.js';
 import { migratePlaces, normalizeFound, hasFound, addFound } from '../../client/gameplay/travel/identity.js';
 import { isMantellan } from '../../client/world/interiors/dungeonAccess.js';
+import { exteriorOf } from '../../client/world/interiors/index.js';
 import { fastTravelMinutes, freeTavernRooms } from '../../client/gameplay/guilds/perks.js';
 
 export const name = 'travel';
@@ -155,7 +156,9 @@ export function install(ctx, { loadWorld = loadWorldFromDir } = {}) {
   /** Where a player's current location sits on the world map (towns, or the town a building belongs to). */
   function originOf(p) {
     const loc = p.rpg.location;
-    const direct = world.catalog.get(loc) ?? wildernessOrigin(loc, world.politic);
+    // Walking or transferring to another town need not update lastTown.
+    // Quest clocks started indoors must use the current door's map location.
+    const direct = world.catalog.get(exteriorOf(loc) ?? loc) ?? wildernessOrigin(loc, world.politic);
     if (direct) return direct;
     const t = p.rpg.travel;
     if (t?.lastTown) return world.catalog.get(t.lastTown);
@@ -281,6 +284,7 @@ export function install(ctx, { loadWorld = loadWorldFromDir } = {}) {
   });
 
   const service = {
+    ready,
     /** Catalogue entry for a `town:` id, or null. */
     lookup: (id) => (world ? world.catalog.get(id) : null),
     /** Catalogue entries of one region (by MAPS region index), for quest site selection. [] while loading. */

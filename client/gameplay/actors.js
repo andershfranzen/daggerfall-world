@@ -79,6 +79,7 @@ export class ActorController {
     this.dollLibrary.onReady = () => { this.loaded = true; };
     this.peerFigureMode = peerFigureMode;
     this.pass = new SpritePass();
+    this.dollLibrary.onEvict = entry => this.pass.release(entry);
     this.views = new Map();
     this.items = [];
     this.drawnIds = new Set();

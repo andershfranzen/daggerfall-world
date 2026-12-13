@@ -169,6 +169,7 @@ const server = createGameServer({
   host: process.env.HOST || DEFAULTS.host,
   port: intEnv('PORT', DEFAULTS.port, 0, 65535),
   dbPath: process.env.DB_PATH ? resolve(process.env.DB_PATH) : DEFAULTS.dbPath,
+  geometryWorkers: intEnv('GEOMETRY_WORKERS', undefined, 0, 8),
   maxPlayers: maxPlayersEnv('MAX_PLAYERS', DEFAULT_MAX_PLAYERS),
   chatRatePerSec: intEnv('CHAT_RATE_PER_SEC', CHAT_LIMITS.local.ratePerSec, 1, 100),
   chatBurst: intEnv('CHAT_BURST', CHAT_LIMITS.local.burst, 1, 500),

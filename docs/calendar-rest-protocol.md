@@ -15,7 +15,7 @@ Time that one character spends (rest, loiter, travel, prison, training) goes int
 | `services.playerMinutes(p)` | `worldClock().minutes + personalMinutes(p)`. This value is monotonic for one character. Use it only for that character's private timers. |
 | `services.spendTime(p, minutes, reason)` | Adds to the ledger and emits `timeSpent` |
 
-`ctx.on('timeSpent', ({player, minutes, reason, from, to}) => …)`. `from` and `to` are `playerMinutes` before and after the change. Reasons are `rest`, `loiter`, `travel`, `prison`, `train` and `wait`. Rest and loiter emit once per hour (60 minutes), so conditions and quest clocks can advance hour by hour. Travel emits the whole journey once.
+`ctx.on('timeSpent', ({player, minutes, reason, from, to}) => …)`. `from` and `to` are `playerMinutes` before and after the change. Current callers emit `rest`, `loiter`, `travel`, `prison`, `training` and `vampireAwakening`. Rest and loiter emit once per hour (60 minutes), so conditions and quest clocks can advance hour by hour. Travel emits the whole journey once.
 
 ## Holidays
 

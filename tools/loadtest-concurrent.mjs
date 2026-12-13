@@ -660,6 +660,9 @@ export async function runLoadTest(rawOptions = {}) {
       ...(opts.features !== undefined ? { features: opts.features } : {}),
     });
     const addr = await server.start();
+    // An installed pack can take several seconds to parse. Keep that boot work
+    // out of steady-state samples and subsequent runs in the same process.
+    await server.runtime.ctx.services.wilderness?.ready;
     tickHz = server.config.tickHz;
     snapshotEveryTicks = server.config.snapshotEveryTicks;
     httpBase = `http://127.0.0.1:${addr.port}`;

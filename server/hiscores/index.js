@@ -143,30 +143,55 @@ export function createHiscoresService(options = {}) {
     ...(rateLimit ? { rateLimit } : {}),
   });
 
-  async function syncPlayers(playersList, worldEntries = []) {
+  // Serialize writes so a slow batch cannot reinstate a hidden or deleted row.
+  let writes = Promise.resolve();
+  const signatures = new Map();
+  function enqueue(fn) {
+    const task = writes.then(fn);
+    writes = task.catch(() => {});
+    return task;
+  }
+
+  function syncPlayers(playersList, worldEntries = []) {
+    return enqueue(() => applyChanges(playersList, worldEntries));
+  }
+
+  async function applyChanges(playersList, worldEntries) {
     if (!store) return;
     try {
       await ensureInitialRebuild();
       const bannedAccountIds = await collectBannedAccountIds(accounts);
       const toUpsert = [];
       const toRemove = [];
+      const changes = new Map();
+      const rules = { requireCreated, requireLinked, bannedAccountIds };
       for (const p of playersList ?? []) {
         if (!p || p.id == null) continue;
-        const projected = projectCharacter(
-          {
-            id: p.id,
-            name: p.name,
-            rpg: p.rpg,
-            accountId: p.accountId ?? null,
-            lastSeen: Date.now(),
-          },
-          { requireCreated, requireLinked, bannedAccountIds },
-        );
-        if (projected) toUpsert.push(projected);
+        const row = { id: p.id, name: p.name, rpg: p.rpg, accountId: p.accountId ?? null };
+        // Normalize only the fallback clock. Explicit milestone changes still count.
+        const projected = projectCharacter({ ...row, lastSeen: 0 }, rules);
+        const signature = JSON.stringify(projected);
+        if (signatures.get(String(p.id)) === signature) continue;
+        if (projected) toUpsert.push(projectCharacter({ ...row, lastSeen: Date.now() }, rules));
         else toRemove.push(p.id);
+        changes.set(String(p.id), signature);
       }
-      if (toUpsert.length) await store.upsertCharacters(toUpsert);
-      for (const id of toRemove) await store.removeCharacter(id);
+      if (changes.size) {
+        // A later removal or a lost commit response can fail after an upsert.
+        // Never skip the next privacy change based on a pre-batch signature.
+        for (const id of changes.keys()) signatures.delete(id);
+        try {
+          if (toUpsert.length) await store.upsertCharacters(toUpsert);
+          for (const id of toRemove) await store.removeCharacter(id);
+          for (const [id, signature] of changes) {
+            signatures.set(id, signature);
+            if (signatures.size > 2048) signatures.delete(signatures.keys().next().value);
+          }
+        } finally {
+          // A partial write can still change visibility.
+          engine.invalidate();
+        }
+      }
 
       const hasOrderChanges = Array.isArray(worldEntries) && worldEntries.some(([k]) => typeof k === 'string' && k.startsWith(PGUILD_PREFIX));
       if (hasOrderChanges && typeof gameStore?.loadWorld === 'function') {
@@ -176,7 +201,7 @@ export function createHiscoresService(options = {}) {
         const projectedOrders = projectOrders(allOrderRows, byId);
         await store.syncOrders(projectedOrders);
       }
-      if (toUpsert.length || toRemove.length || hasOrderChanges) {
+      if (hasOrderChanges) {
         engine.invalidate();
       }
     } catch (err) {
@@ -201,18 +226,21 @@ export function createHiscoresService(options = {}) {
       requireLinked,
     });
     initialRebuildDone = true;
+    signatures.clear();
     engine.invalidate();
     return summary;
   }
 
   async function removePlayer(playerId) {
     if (!store || playerId == null) return false;
+    signatures.delete(String(playerId));
     const removed = await store.removeCharacter(playerId);
     engine.invalidate();
     return removed;
   }
 
   async function close() {
+    await writes;
     if (store && typeof store.close === 'function') {
       await store.close();
     }
@@ -231,8 +259,8 @@ export function createHiscoresService(options = {}) {
     invalidate: () => engine.invalidate(),
     syncPlayer,
     syncPlayers,
-    rebuild,
-    removePlayer,
+    rebuild: () => enqueue(rebuild),
+    removePlayer: id => enqueue(() => removePlayer(id)),
     close,
   };
 }

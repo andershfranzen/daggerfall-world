@@ -38,6 +38,12 @@ For World of Daggerfall, put the extracted author source tree at `gamedata/world
 
 For a public deployment, follow [public hosting](docs/public-hosting.md). It covers the Docker Compose and Caddy recipe with TLS, the read-only game-data mount, the `node server/accounts.js` moderation commands and backups.
 
+## Checking classic behaviour
+
+Run `npm run parity` offline to compare selected rules with pinned Daggerfall Unity results and detect changes in local gameplay observations. With the original ARENA2 files, `npm run parity:installed` also checks map and dungeon layouts, records, travel quotes, the quest census and strict integration tests. Run `npm run parity:journey` for four real-time [level-one walks](docs/natural-opening.md) covering the tutorial, delivery, campaign contact and a missed invitation. These checks work without a DOS executable. See [Fidelity checks](docs/fidelity.md) for the direct C# comparison and its limits, and [Multiplayer deviations](docs/multiplayer-deviations.md) for shared-world rules.
+
+For matched Unity and browser captures, see [Visual parity](docs/visual-parity.md). Run `npm run parity:multiplayer` for two accounts playing alongside 200 moving guests on a temporary loopback server. [Load measurements](docs/performance-validation.md#hundreds-of-connected-players) describe what the test covers and where the server misses its tick budget.
+
 ## Development
 
 ```sh

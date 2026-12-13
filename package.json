@@ -10,6 +10,13 @@
   "scripts": {
     "dev": "node server/main.js --dev",
     "start": "node server/main.js",
+    "parity": "node tools/parity/index.mjs",
+    "parity:installed": "node tools/parity/index.mjs --installed",
+    "parity:journey": "node tools/parity/journey.mjs",
+    "parity:visual": "node tools/parity/visual/index.mjs",
+    "parity:multiplayer": "node tools/parity/multiplayer.mjs",
+    "parity:dfu": "node tools/parity/dfu/index.mjs",
+    "parity:reference": "node tools/parity/index.mjs --reference",
     "test": "node --test --test-concurrency=2 test/*.test.mjs"
   },
   "dependencies": {

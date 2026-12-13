@@ -342,7 +342,7 @@ export function readPersisted(dbPath, playerId) {
 export const FAST_SCRYPT = Object.freeze({ N: 2 ** 10, r: 8, p: 1, keyLen: 32 });
 
 /** Starts server/game.js + server/accounts.js on an ephemeral loopback port with temp DBs. */
-export async function startLiveWorld({ dir, port = 0, features, arena2Dir = null }) {
+export async function startLiveWorld({ dir, port = 0, features, arena2Dir = null, wodPath, allowGuests = false }) {
   const { createGameServer } = await import(pathToFileURL(join(ROOT, 'server', 'game.js')).href);
   const { createAccounts } = await import(pathToFileURL(join(ROOT, 'server', 'accounts.js')).href);
   const accounts = createAccounts({
@@ -353,7 +353,7 @@ export async function startLiveWorld({ dir, port = 0, features, arena2Dir = null
   });
   const server = createGameServer({
     accounts,
-    allowGuests: false,
+    allowGuests,
     host: '127.0.0.1',
     port,
     dbPath: join(dir, 'world.db'),
@@ -361,6 +361,7 @@ export async function startLiveWorld({ dir, port = 0, features, arena2Dir = null
     siteDir: join(dir, 'site'),
     ...(features ? { features } : {}),
     ...(arena2Dir ? { arena2Dir } : {}),
+    ...(wodPath ? { wodPath } : {}),
   });
   let addr;
   try {
@@ -505,6 +506,8 @@ export class LiveClient {
 
 /** The operator's local ARENA2 copy (gitignored gamedata/), or null when it is absent. */
 export function localArena2() {
+  const configured = process.env.ARENA2_DIR;
+  if (configured) return existsSync(join(configured, 'A0C00Y10.QBN')) ? configured : null;
   for (const rel of ['gamedata/DaggerfallGameFiles/arena2', 'gamedata/arena2', 'gamedata/ARENA2']) {
     const dir = join(ROOT, rel);
     if (existsSync(join(dir, 'A0C00Y10.QBN'))) return dir;

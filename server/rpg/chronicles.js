@@ -315,7 +315,7 @@ export function install(ctx, options = {}) {
   }
 
   const registerAction = (verb, fn) => {
-    if (typeof ctx.onAction === 'function') ctx.onAction(verb, fn);
+    if (typeof ctx.onAction === 'function') ctx.onAction(verb, fn, { tracked: true });
     else if (typeof ctx.action === 'function') ctx.action(verb, fn);
     else throw new TypeError('ctx must provide onAction or action');
   };

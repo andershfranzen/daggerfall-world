@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { createRpgRuntime, DEFAULT_LOCATION } from '../server/rpg/runtime.js';
 import { createGameServer } from '../server/game.js';
+import { decodePeerRows } from '../client/lib/snapshot-wire.js';
 import { mergeRpg } from '../client/gameplay/api.js';
 
 const quiet = { error() {}, warn() {}, log() {} };
@@ -150,7 +151,7 @@ async function withServer(fn) {
 }
 
 /** A raw client; with delta it rebuilds the roster exactly like client/lib/net.js. */
-function client(port, name, delta) {
+function client(port, name, delta, compact = false) {
   const c = { bytes: { state: 0, stateDelta: 0 }, roster: null, location: null, types: new Set() };
   c.ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   c.ws.on('message', (d) => {
@@ -166,11 +167,18 @@ function client(port, name, delta) {
       c.bytes.stateDelta += d.length;
       assert.equal(m.location, c.location);
       for (const id of m.gone ?? []) c.roster.delete(id);
-      for (const p of m.players) c.roster.set(p.id, { ...c.roster.get(p.id), ...p });
+      for (const row of m.players) {
+        if (Array.isArray(row)) {
+          assert.ok(compact, 'older clients only receive objects');
+          c.compactRows = (c.compactRows ?? 0) + 1;
+          const [id, x, z, yaw] = row;
+          c.roster.set(id, { ...c.roster.get(id), x, z, yaw });
+        } else c.roster.set(row.id, { ...c.roster.get(row.id), ...row });
+      }
     }
   });
   c.ready = new Promise((res) => c.ws.once('open', () => {
-    c.ws.send(JSON.stringify({ type: 'join', name, ...(delta ? { delta: true } : {}) }));
+    c.ws.send(JSON.stringify({ type: 'join', name, ...(delta ? { delta: true } : {}), ...(compact ? { patch: true, compact: 1 } : {}) }));
     const t = setInterval(() => c.id && (clearInterval(t), res()), 5);
   }));
   c.input = (forward, yaw = 0) => c.ws.send(JSON.stringify({ type: 'input', forward, strafe: 0, yaw }));
@@ -182,7 +190,7 @@ test('broadcastState: delta clients rebuild exactly the legacy roster with fewer
   await withServer(async (port) => {
     const legacy = client(port, 'Legacy', false);
     const delta = client(port, 'Delta', true);
-    const idle = [client(port, 'Idle1', false), client(port, 'Idle2', false), client(port, 'Idle3', false)];
+    const idle = [client(port, 'Idle1', true, true), client(port, 'Idle2', false), client(port, 'Idle3', false)];
     await Promise.all([legacy, delta, ...idle].map((c) => c.ready));
     await sleep(200);
     legacy.bytes.state = delta.bytes.state = delta.bytes.stateDelta = 0;
@@ -193,6 +201,8 @@ test('broadcastState: delta clients rebuild exactly the legacy roster with fewer
     legacy.input(0);
     await sleep(300);
     assert.deepEqual(delta.sorted(), legacy.sorted(), 'same roster, same quantized positions');
+    assert.ok(idle[0].compactRows > 0);
+    assert.deepEqual(idle[0].sorted(), legacy.sorted());
     assert.ok(delta.types.has('stateDelta'), 'delta frames were used');
     assert.ok(!legacy.types.has('stateDelta'), 'legacy clients never see stateDelta');
     const legacyBytes = legacy.bytes.state;
@@ -224,14 +234,16 @@ test('client/lib/net.js opts in and rebuilds the roster from stateDelta', async 
   const c = new Connection('ws://x/ws', { WebSocketImpl: Fake });
   await c.connect({ name: 'A' });
   assert.equal(ws.sent[0].delta, true);
+  assert.equal(ws.sent[0].compact, 1);
   const got = [];
   c.onState = (players, location) => got.push({ players, location });
   const loc = 'town:X';
   ws.recv({ type: 'state', location: loc, players: [{ id: 1, name: 'A', x: 0, z: 0, yaw: 0, moving: false }, { id: 2, name: 'B', x: 5, z: 5, yaw: 0, moving: false, stance: 'run' }] });
   ws.recv({ type: 'stateDelta', location: loc, players: [{ id: 1, x: 1.5 }, { id: 3, name: 'C', x: 9, z: 9, yaw: 0, moving: true }, { id: 2, name: 'B', x: 6, z: 5, yaw: 0, moving: true }], gone: [2] });
   assert.deepEqual(got.at(-1).players.map((p) => [p.id, p.name, p.x, p.moving, p.stance]), [['1', 'A', 1.5, false, undefined], ['3', 'C', 9, true, undefined], ['2', 'B', 6, true, undefined]]);
-  ws.recv({ type: 'stateDelta', location: loc, players: [], gone: [3] });
-  assert.deepEqual(got.at(-1).players.map((p) => p.id), ['1', '2']);
+  ws.recv({ type: 'stateDelta', location: loc, players: [[1, -3.2, 1.05, 0.9], [2, null, 0, 0], [99, 2, 3, 4]], gone: [3] });
+  assert.deepEqual(got.at(-1).players.map(p => [p.id, p.x, p.z, p.yaw, p.name]),
+    [['1', -3.2, 1.05, 0.9, 'A'], ['2', 6, 5, 0, 'B']]);
   ws.recv({ type: 'stateDelta', location: 'town:Other', players: [{ id: 9, name: 'Z', x: 0, z: 0, yaw: 0 }] });
   assert.equal(got.length, 3, 'a delta for another location is ignored until its full state arrives');
 });
@@ -326,7 +338,9 @@ test('runtime.sync crowd cap: peers swapping places inside the nearest 64 resend
 
 // ---- per-peer and field-level entity deltas ----------------------------------------------------
 
-test('runtime.sync: random joins, leaves, moves, gear, travel, crowd churn and reconnects: delta state equals the full snapshot', () => {
+for (const encoded of [false, true]) test('runtime.sync: random joins, leaves, moves, gear, travel, crowd churn and reconnects: ' +
+    (encoded ? 'encoded compact' : 'object') + ' delta state equals the full snapshot', () => {
+  const slots = new WeakMap();
   let s = 12345;
   const rand = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296);
   const pick = (arr) => arr[Math.floor(rand() * arr.length)];
@@ -337,18 +351,8 @@ test('runtime.sync: random joins, leaves, moves, gear, travel, crowd churn and r
   let acrossOf = () => [];
   const rt = createRpgRuntime({
     players, save() {}, log: quiet,
-    send: (p, msg) => {
-      const m = json(msg);
-      if (m.peerDelta) sentKinds.peerDelta++;
-      if (m.entityDelta?.patch) sentKinds.patch++;
-      if (m.entityDelta?.upsert) sentKinds.upsert++;
-      if (m.peers) sentKinds.peers++;
-      if (m.entities) sentKinds.entities++;
-      if (!p.delta) for (const k of ['character', 'entities', 'peers', 'readiness']) assert.ok(k in m, `legacy ${p.id} gets full ${k}`);
-      // A tab on the previous delta protocol (joined without `patch`) never gets what it cannot merge.
-      if (!p.patch) assert.ok(!('peerDelta' in m) && !m.entityDelta?.patch, `player ${p.id} without patch got ${Object.keys(m)}`);
-      merged.set(p.id, mergeRpg(merged.get(p.id), m));
-    },
+    ...(encoded && { sendSnapshot: (p, wire) => receive(p, JSON.parse(wire)) }),
+    send: (p, msg) => receive(p, json(msg)),
     services: { peerView: { across: (p) => acrossOf(p) } },
     features: [(ctx) => {
       for (let i = 0; i < 30; i++) {
@@ -356,9 +360,24 @@ test('runtime.sync: random joins, leaves, moves, gear, travel, crowd churn and r
       }
     }],
   });
+  function receive(p, m) {
+    if (p.compact) {
+      if (!slots.has(p)) slots.set(p, []);
+      decodePeerRows(m, slots.get(p));
+    } else assert.ok(!m.peerDelta?.upsert?.some(Array.isArray));
+    if (m.peerDelta) sentKinds.peerDelta++;
+    if (m.entityDelta?.patch) sentKinds.patch++;
+    if (m.entityDelta?.upsert) sentKinds.upsert++;
+    if (m.peers) sentKinds.peers++;
+    if (m.entities) sentKinds.entities++;
+    if (!p.delta) for (const k of ['character', 'entities', 'peers', 'readiness']) assert.ok(k in m, `legacy ${p.id} gets full ${k}`);
+    // A tab on the previous delta protocol (joined without `patch`) never gets what it cannot merge.
+    if (!p.patch) assert.ok(!('peerDelta' in m) && !m.entityDelta?.patch, `player ${p.id} without patch got ${Object.keys(m)}`);
+    merged.set(p.id, mergeRpg(merged.get(p.id), m));
+  }
   let nextId = 1;
   const join = () => {
-    const p = player(nextId++, { location: pick(LOCS) }, { x: rand() * 40, z: rand() * 40, ...((r) => ({ delta: r < 0.85, patch: r < 0.7 }))(rand()) }); // current, previous-protocol and legacy clients
+    const p = player(nextId++, { location: pick(LOCS) }, { x: rand() * 40, z: rand() * 40, ...((r) => ({ delta: r < 0.85, patch: r < 0.7, compact: encoded && r < 0.55 }))(rand()) }); // current, previous-protocol and legacy clients
     players.set(p.id, p);
     rt.join(p);
     merged.delete(p.id);
@@ -375,7 +394,7 @@ test('runtime.sync: random joins, leaves, moves, gear, travel, crowd churn and r
     () => { const p = pick(live()); p.rpg.defeated = !p.rpg.defeated || undefined; },
     () => { const p = pick(live()); p.rpg.location = pick(LOCS); }, // travel
     () => { const p = pick(live()); p.rpg.gold = (p.rpg.gold ?? 0) + 1; },
-    () => { const p = pick(live()); rt.resetSync(p); merged.delete(p.id); }, // reconnect: fresh client
+    () => { const p = pick(live()); rt.resetSync(p); merged.delete(p.id); slots.delete(p); }, // reconnect: fresh client
     () => { for (const e of rt.entities.values()) if (rand() < 0.6) { e.x += 0.5; e.yaw = rand(); } }, // walking townspeople
     () => { const e = pick([...rt.entities.values()]); if (e.hp === undefined) e.hp = 5; else delete e.hp; }, // a field appears/goes
     () => { const e = pick([...rt.entities.values()]); e.location = pick(LOCS); },
@@ -424,4 +443,65 @@ test('runtime.sync: a walking entity costs its changed fields; crowd churn costs
   assert.deepEqual(Object.keys(m).sort(), ['peerDelta', 'selfId', 'type']);
   assert.deepEqual(m.peerDelta.upsert.map((q) => q.id), [70]);
   assert.deepEqual(m.peerDelta.remove, [65]);
+});
+
+test('compact public appearances survive skipped sends, eviction and private scene changes', () => {
+  const view = player(1, {}, { compact: true, delta: true, patch: true });
+  const a = player(2, { private: 'secret', readied: true }, { x: 1 });
+  const b = player(258, {}, { x: 100 }); // competes with player 2 for the same slot
+  const players = new Map([view, a, b].map(p => [p.id, p]));
+  const slots = [];
+  let blocked, row, state;
+  const rt = createRpgRuntime({
+    players, save() {}, send() { assert.fail('encoded snapshots expected'); },
+    config: { aoiThreshold: 1, aoiRadius: 10, maxVisiblePeers: 1 },
+    sendSnapshot(p, wire) {
+      if (blocked) return false;
+      assert.ok(!wire.includes('secret'));
+      const msg = JSON.parse(wire);
+      row = msg.peerDelta?.upsert?.[0] ?? msg.peers?.[0];
+      decodePeerRows(msg, slots);
+      state = mergeRpg(state, msg);
+    },
+  });
+  const step = (x, other, skip = false) => {
+    row = undefined;
+    a.x = x;
+    b.x = other;
+    blocked = skip;
+    rt.sync([view]);
+    if (!skip) assert.deepEqual(state.peers, json(rt.rpgMessage(view)).peers);
+    return row;
+  };
+  assert.equal(step(1, 100).id, 2);
+  state.peers[0].name = 'local UI edit';
+  step(40, 100);
+  step(40, 2, true);
+  assert.deepEqual(step(3, 100), [2, 3, 0, 0, false]);
+  step(40, 100);
+  a.rpg.readied = false;
+  step(1, 100, true);
+  assert.equal(step(1, 100).readied, false, 'missed revision still needs full row');
+  assert.equal(step(40, 2).id, 258);
+  assert.equal(step(1, 100).id, 2, 'collision evicted previous appearance');
+  rt.resetSync(view);
+  slots.length = 0;
+  assert.equal(step(2, 100).id, 2, 'new socket starts with a full appearance');
+  view.rpg.location = 'dungeon:other';
+  step(1, 100);
+  assert.equal(slots.length, 0);
+  assert.throws(() => decodePeerRows({ peerDelta: { upsert: [[2, 1, 0, 0, false]] } }, slots), /Invalid/);
+});
+
+test('two returning appearance IDs in one slot read the previous frame before writing in wire order', () => {
+  const slots = [];
+  decodePeerRows({ peers: [{ id: 2, figure: { face: 7 } }] }, slots);
+  const both = { peerDelta: { upsert: [{ id: 258, figure: { face: 1 } }, [2, 1, 2, 3, true]] } };
+  decodePeerRows(both, slots);
+  const peer = both.peerDelta.upsert[1];
+  assert.deepEqual(peer, { id: 2, figure: { face: 7 }, x: 1, z: 2, yaw: 3, moving: true });
+  peer.figure.face = 8;
+  const next = { peerDelta: { upsert: [[2, 4, 5, 6, false]] } };
+  decodePeerRows(next, slots);
+  assert.deepEqual(next.peerDelta.upsert[0], { id: 2, figure: { face: 7 }, x: 4, z: 5, yaw: 6, moving: false });
 });

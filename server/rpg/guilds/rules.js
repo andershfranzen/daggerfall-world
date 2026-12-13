@@ -270,8 +270,8 @@ export function canAccessLibrary(group, variant, rank) {
 export const rankDiscount = (price, rank) => (((10 - rank) << 8) / 10 * price) >> 8;
 export const reducedRepairCost = (group, rank, price) => (group === 'fighters' && rank >= 0 ? rankDiscount(price, rank) : price);
 export const reducedCureCost = (group, variant, rank, price) => (group === 'temple' && variant === 21 && rank >= 0 ? rankDiscount(price, rank) : price);
-/** FightersGuild.AlterReward: (10+rank)/10. */
-export const alterReward = (group, rank, reward) => (group === 'fighters' && rank >= 0 ? (((10 + rank) << 8) / 10 * reward) >> 8 : reward);
+/** FightersGuild.AlterReward uses integer division for the 8.8 multiplier before applying it. */
+export const alterReward = (group, rank, reward) => (group === 'fighters' && rank >= 0 ? (Math.trunc(((10 + rank) << 8) / 10) * reward) >> 8 : reward);
 /** KnightlyOrder.FreeTavernRooms (rank 4+, or in the order's home region) and FreeShipTravel (rank 6+). */
 export const freeTavernRooms = (variant, rank, regionIndex) => rank >= 4 || (rank >= 0 && ORDERS[variant]?.region === regionIndex);
 export { freeShipTravel };

@@ -133,17 +133,17 @@ test('a timed quest sound repeats on its cadence, survives a restart and stops a
   let inst = createInstance(def, { uid: 'sound-test', seed: 1, giver: { id: 'g', name: 'Giver', location: 'town:Daggerfall/Gothway Garden' }, host, now });
   const step = (n) => { for (let i = 0; i < n; i++) updateQuest(def, inst, host, ++now); };
   updateQuest(def, inst, host, now);
-  assert.deepEqual(sounds, [{ at: 100, sound: 72 }], 'plays as soon as the task runs');
+  assert.deepEqual(sounds, [], 'waits one interval from quest creation');
   step(9);
-  assert.equal(sounds.length, 1, 'nothing before the interval');
+  assert.equal(sounds.length, 0, 'nothing before the interval');
   step(1);
-  assert.deepEqual(sounds.map((s) => s.at), [100, 110]);
+  assert.deepEqual(sounds.map((s) => s.at), [110]);
   // Restart: the instance is plain JSON in the character save.
   inst = JSON.parse(JSON.stringify(inst));
   step(10);
-  assert.deepEqual(sounds.map((s) => s.at), [100, 110, 120], 'the schedule continues from the save');
+  assert.deepEqual(sounds.map((s) => s.at), [110, 120], 'the schedule continues from the save');
   step(100);
-  assert.deepEqual(sounds.map((s) => s.at), [100, 110, 120, 130, 140], 'five plays in all');
+  assert.deepEqual(sounds.map((s) => s.at), [110, 120, 130, 140, 150], 'five plays in all');
 });
 
 test('quest sounds reach only the owner and end with the quest; conversation hooks are readable by the NPC owner', () => {
@@ -153,11 +153,21 @@ test('quest sounds reach only the owner and end with the quest; conversation hoo
   ok(w.rt.act(p, 'npc.topic', { targetId: w.giver.id }));
   ok(w.rt.act(p, 'quest.accept', { offerId: w.events(p, 'questOffer').at(-1).offerId }));
   const inst = p.rpg.quests.active[0];
+  assert.equal(w.events(p, 'questSound').length, 0);
+  w.minutes(10);
   assert.equal(w.events(p, 'questSound').length, 1);
   assert.deepEqual(w.events(p, 'questSound')[0], { kind: 'questSound', uid: inst.uid, title: 'Synthetic hooks errand', sound: 72 });
 
   const talk = w.rt.ctx.services.quests.talk(p);
-  assert.deepEqual(talk.rumours, [{ uid: inst.uid, id: 1030, text: `TEST RUMOUR about ${inst.people.friend.name}.` }]);
+  assert.deepEqual(talk.rumours, [{ uid: inst.uid, id: 1030 }]);
+  assert.ok(inst.hiddenTopics.friend);
+  const quests = w.rt.ctx.services.quests;
+  assert.equal(quests.answerRumour(p, inst.uid, 0, 1002), null, 'cannot use a rumour to request another message');
+  assert.equal(quests.answerRumour(other, inst.uid, 0, 1030), null);
+  const before = inst.rng;
+  assert.equal(quests.answerRumour(p, inst.uid, 0, 1030), `TEST RUMOUR about ${inst.people.friend.name}.`);
+  assert.ok(!inst.hiddenTopics.friend);
+  assert.equal(inst.rng, before);
   assert.deepEqual(talk.topics.map((t) => [t.kind, t.key]), [['place', 'home'], ['person', 'friend'], ['item', 'parcel']]);
   assert.equal(talk.topics.find((t) => t.kind === 'person').name, inst.people.friend.name);
   assert.deepEqual(talk.links.map((l) => l.map((r) => r.key)), [['home', 'friend']]);
@@ -172,7 +182,7 @@ test('quest sounds reach only the owner and end with the quest; conversation hoo
   w.minutes(40);
   assert.equal(p.rpg.quests.active.length, 0, 'the 25-minute clock ended the quest');
   const plays = w.events(p, 'questSound').length;
-  assert.ok(plays >= 3 && plays <= 4, `played on its 10-minute cadence while running (${plays})`);
+  assert.ok(plays === 2, `played on its 10-minute cadence while running (${plays})`);
   w.minutes(60);
   assert.equal(w.events(p, 'questSound').length, plays, 'no sound after the quest ended');
   assert.equal(w.events(other, 'questSound').length, 0, 'other players never hear it');
@@ -215,4 +225,15 @@ test('atmosphere maps questSound events to self clips and NPCs consume quest rum
   talkHook = { ...talkHook, muted: [{ uid: 'q1', key: 'x', name: npc.name, entityId: npc.id, individual: null }] };
   const muted = rt.act(p, 'npc.talk', { targetId: npc.id });
   assert.equal(muted.ok, false);
+});
+
+test('zero sound count repeats until the task ends, with no burst on repeated updates', () => {
+  const w = makeWorld(catalogOf(HOOKS.replace('10 minutes 5 times', '3 minutes 0 times')));
+  const p = w.join(1, 'Rhea');
+  ok(w.rt.act(p, 'npc.topic', { targetId: w.giver.id }));
+  ok(w.rt.act(p, 'quest.accept', { offerId: w.events(p, 'questOffer').at(-1).offerId }));
+  w.minutes(24);
+  assert.equal(w.events(p, 'questSound').length, 8);
+  w.minutes(15);
+  assert.equal(w.events(p, 'questSound').length, 8);
 });

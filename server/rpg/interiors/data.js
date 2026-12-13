@@ -27,7 +27,7 @@ export async function operatorFiles(dir) {
  * Lazily opened world data plus per-town portal specs and per-instance scenes.
  * @param {string} dir operator ARENA2 directory
  */
-export function createWorldSource(dir, worldData = null) {
+export function createWorldSource(dir, worldData = null, geometry) {
   let filesP = null;
   let dataP = null;
   const towns = new Map(); // town location id -> Promise<specs>
@@ -42,9 +42,9 @@ export function createWorldSource(dir, worldData = null) {
     let job = towns.get(location);
     if (!job) {
       job = (async () => {
-        const f = await files();
-        const town = await loadTown(f, { region: p.region, location: p.location, worldData });
-        const portals = await locationPortals(await data(), { region: town.source.regionIndex, location: town.source.locationIndex }, town.source.spawnLocal);
+        const source = geometry ? await geometry.source(location)
+          : (await loadTown(await files(), { region: p.region, location: p.location, worldData, sourceOnly: true })).source;
+        const portals = await locationPortals(await data(), { region: source.regionIndex, location: source.locationIndex }, source.spawnLocal);
         return portalSpecs(portals);
       })();
       towns.set(location, job);
@@ -63,7 +63,9 @@ export function createWorldSource(dir, worldData = null) {
     }
     const p = parseLocation(location);
     if (!p || p.kind === 'town') return Promise.reject(new Error(`not an instance location: ${location}`));
-    job = data().then((d) => (p.kind === 'dungeon' ? loadDungeon(d, location) : loadInterior(d, location)));
+    job = geometry
+      ? geometry.interior(location).then(({ mesh, spatialIndex }) => ({ ...mesh, spatialIndex }))
+      : data().then(d => (p.kind === 'dungeon' ? loadDungeon : loadInterior)(d, location, { geometryOnly: true }));
     scenes.set(location, job);
     job.catch(() => scenes.delete(location));
     while (scenes.size > 8) scenes.delete(scenes.keys().next().value);

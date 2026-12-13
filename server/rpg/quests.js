@@ -36,8 +36,8 @@
 
 import { readFileSync } from 'node:fs';
 import { loadCatalog, catalogReport } from './quests/catalog.js';
-import { createInstance, updateQuest, answerPrompt, useItem, nextRandom, analyseQuest, assignHome } from './quests/engine.js';
-import { expand } from './quests/text.js';
+import { createInstance, updateQuest, answerPrompt, useItem, nextRandom, analyseQuest, assignHome, revealTopic } from './quests/engine.js';
+import { expand, placeLabel } from './quests/text.js';
 import { readNameGen, bretonName } from './quests/names.js';
 import { key } from './quests/script.js';
 import { MSG, MOBILES, ITEM_CLASSES, PLACE_TYPES } from './quests/tables.js';
@@ -47,11 +47,12 @@ import { questItemIdentity } from './quests/itemIdentity.js';
 import { itemArt } from '../../client/gameplay/inventory/images.js';
 import { dateFromMinutes, formatDate } from '../../client/gameplay/atmosphere/calendar.js';
 import { CLASSIC_STARTERS } from '../../client/gameplay/travel/classic.js';
+import { regionIndexOf } from '../../client/gameplay/economy/rules.js';
 import { SKILLS } from '../../client/gameplay/character/rules.js';
 import { parseFactionText } from '../../client/gameplay/npcs/factionFile.js';
 import { exteriorOf, parseLocation } from '../../client/world/interiors/index.js';
 import { MANTELLAN } from '../../client/world/interiors/dungeonAccess.js';
-import { DIVINES } from './guilds/rules.js';
+import { DIVINES, ORDERS } from './guilds/rules.js';
 import { installCampaignOpening } from './campaign/opening.js';
 import { acceptsCampaignGlobal, revealCampaignDestination, storyTitle, updateSavedCampaignInstance } from './campaign/progress.js';
 import { deliverCampaignRewards, permanentQuestItem } from './campaign/rewards.js';
@@ -70,6 +71,9 @@ const BACKGROUND_STORY_QUESTS = new Set(['S0000977']);
 const MAX_MESSAGES = 12;
 const COMMON_SITE_TYPES = /^(tavern|generalstore|temple|house\d?|town\d|random|shop)$/i;
 const MAX_DUNGEON_TYPE = 16;
+// DFU defaults.ini.txt, Experimental.DungeonsPoolSizeTarget (Place.SelectRemoteDungeonSite).
+const DUNGEON_POOL_TARGET = 3;
+const AMBUSH_RADIUS = 0.65; // CreateFoe.PlaceFoeFreely overlapSphereRadius, metres
 const FLOOR_REACH = 2.5; // a quest object on another storey of a dungeon is out of reach
 // QuestListsManager.GetGuildQuest: these groups are offered by guild halls and gated on membership and rank (rank 0-9)
 // or the guild's reputation (minReq 10+). Temples and knightly orders use the giver's hall.
@@ -86,6 +90,7 @@ const ITEM_NOUNS = Object.freeze({
 });
 const MAX_ACTIVE = 8;
 const MAX_DONE = 30;
+const POST_QUEST_MINUTES = 7 * 1440; // QuestMachine expires tombstones after one game week.
 const TALK_RANGE = 4.5;
 const TICK_SECONDS = 1;
 const CORPSE_MS = 90_000;
@@ -179,15 +184,16 @@ export function install(ctx, opts = {}) {
     }
   }
   const factionByName = new Map();
+  const orderIds = Object.keys(ORDERS).map(Number).filter(id => factions?.has(id));
   for (const f of factions?.values() ?? []) if (!factionByName.has(f.name.toLowerCase())) factionByName.set(f.name.toLowerCase(), f);
 
   // Quest person markers (199/11, Place.cs questSpawnMarkers) per building or dungeon, from the NPC feature.
   const spawnCache = new Map();
-  const spawnItemCache = new Map(); // dungeon item markers in the same (people reader) space as its spawn markers
-  function spawnsOf(location, cache = spawnCache, which = 'questSpawn') {
+  function spawnsOf(location) {
+    const cache = spawnCache;
     const c = cache.get(location);
     if (c !== undefined) return c;
-    const get = services.npcs?.[which];
+    const get = services.npcs?.questSpawn;
     if (typeof get !== 'function') return new Error('no marker data');
     cache.set(location, 'pending');
     Promise.resolve()
@@ -268,14 +274,20 @@ export function install(ctx, opts = {}) {
 
   // ---------------------------------------------------------------- host bindings for the engine
 
-  function hostFor(p) {
+  function hostFor(p, triggerFaction = null) {
+    // All four engine passes share this host. Reserve new positions before
+    // syncEntities materialises them and only try a blocked wave once per run.
+    let ambushRoom;
     const send = (event) => ctx.notify(p, event);
-    const text = (inst, id) => {
+    const text = (inst, id, { onName, variant } = {}) => {
       const def = defOf(inst.name);
       const msg = def?.messages.get(id);
       if (!msg) return null;
-      const v = msg.variants[Math.floor(nextRandom(inst) * msg.variants.length)] ?? msg.variants[0];
+      const v = msg.variants[variant ?? Math.floor(nextRandom(inst) * msg.variants.length)] ?? msg.variants[0];
       const expanded = expand(v, def, inst, {
+        onName: onName ?? ((kind, key) => {
+          if (inst.hiddenTopics?.[key]) revealTopic(inst, kind, key);
+        }),
         playerName: p.rpg?.character?.name || p.name,
         race: p.rpg?.character?.race,
         className: p.rpg?.character?.className || p.rpg?.character?.career,
@@ -302,14 +314,46 @@ export function install(ctx, opts = {}) {
     return {
       location: () => locOf(p),
       inTown: () => (exteriorOf(locOf(p)) ?? locOf(p)).startsWith('town:'),
-      ambushPosition: () => ({ x: p.x, z: p.z, y: p.rpg.portal?.footY, yaw: p.yaw ?? 0 }),
+      ambushPosition: (inst, k) => {
+        const location = locOf(p);
+        if (ambushRoom?.location !== location) {
+          // Gather once for this engine update, only when a wave is due.
+          // Invisible actors must not give away another player's private quest.
+          const occupied = occupiedSpots(p, location);
+          ambushRoom = { location, occupied, blocked: new Set() };
+        }
+        const { occupied, blocked } = ambushRoom;
+        const f = inst.foes[k];
+        if (blocked.has(f)) return null;
+        const col = services.collision;
+        const status = col?.status?.(location)?.status;
+        if (status === 'loading' || status === 'unavailable') {
+          blocked.add(f);
+          return null;
+        }
+        const portalY = p.rpg.portal?.to === location ? p.rpg.portal.footY : undefined;
+        const y = col?.footY?.(p) ?? portalY ?? col?.groundAt?.(location, p.x, p.z);
+        const origin = { x: p.x, z: p.z, y, yaw: p.yaw ?? 0 };
+        const start = occupied.length;
+        for (let i = 0; i < f.count; i++) {
+          const member = (f.ambush || 0) * f.count + i;
+          const seed = hash32(`${inst.uid}:${k}:${member}:ambush:${Math.floor(ctx.now() / 1000)}`);
+          const spot = ambushSpot(location, origin, seed, occupied);
+          if (!spot) {
+            occupied.length = start;
+            blocked.add(f);
+            return null;
+          }
+          occupied.push(spot);
+        }
+        return { ...origin, spots: occupied.slice(start) };
+      },
       isAt: (pl) => {
         const here = locOf(p);
         if (pl.interior) return here === pl.interior;
-        // Not bound to a building yet (town not surveyed or no such building): the town counts.
-        if (here === pl.location) return true;
-        const portal = services.portals?.into?.(here);
-        return !!portal && portal.from === pl.location;
+        // A pending building survey cannot satisfy a visit. Town visits require the exterior.
+        if (pl.dungeon || (pl.building && !pl.noBuilding && services.portals?.at)) return false;
+        return !!pl.location && here === pl.location;
       },
       remoteTown: (inst, r = null) => {
         // Place.SelectRemoteTownSite: another city, village or hamlet of the region the player is in (also from inside
@@ -360,9 +404,19 @@ export function install(ctx, opts = {}) {
         // Daggerfall Unity Item.CreateGold: playerMod = level/2+1 (guild quests: rank+1), capped at 10.
         const level = Number(p.rpg?.character?.level) || 1;
         const g = GUILD_OF_GROUP[cat().quests.get(inst.name)?.meta.group];
-        const rank = g ? services.guildRank?.(p, g.guild) : null;
-        const mod = Math.min(10, rank !== null && rank !== undefined ? rank + 1 : Math.floor(level / 2) + 1);
-        return Math.max(1, 150 * mod + Math.floor(nextRandom(inst) * (50 * mod + 1)));
+        const factionId = triggerFaction ?? g?.factionId;
+        const rank = g && factionId ? services.guildRank?.(p, g.guild, { factionId }) : null;
+        const member = rank != null && rank >= 0;
+        const mod = Math.min(10, member ? rank + 1 : Math.floor(level / 2) + 1);
+        const base = 150 * mod + Math.floor(nextRandom(inst) * (50 * mod + 1));
+        // Item.CreateGold uses C# integer division after each multiplier.
+        // Explicit QBN ranges bypass this entire calculation.
+        const region = services.travel?.lookup?.(exteriorOf(locOf(p)) ?? locOf(p))?.regionIndex ?? regionIndexOf(locOf(p));
+        const price = services.regionPriceAdjust?.(region) ?? 1000;
+        const power = member ? factions?.get(factionId)?.power ?? 50 : 50;
+        const regional = Math.trunc(base * (Math.trunc(price / 2) + 500) / 1000);
+        const amount = Math.trunc(regional * (power + 50) / 100);
+        return Math.max(1, member ? services.guilds?.questReward?.(p, g.guild, amount) ?? amount : amount);
       },
       message: (inst, id) => {
         const t = text(inst, id);
@@ -393,6 +447,13 @@ export function install(ctx, opts = {}) {
         if (!it) return;
         const rk = `${inst.uid}:${rewardKey}`;
         if (inst.granted.includes(rk)) return; // paid once, even if the task re-runs
+        // M0B60Y31 can offer the same bribe by prompt or as loot.
+        if (carry && it.gold && inst.granted.includes(`${inst.uid}:pickup:${k}`)) return;
+        if (it.holder) {
+          const f = inst.foes[it.holder];
+          if (f) f.holds = f.holds.filter(item => item !== k);
+          it.holder = null;
+        }
         if (it.gold) {
           // The inventory service adds at most one stack (9999) per call; story rewards are larger (25000).
           if (typeof services.addGold === 'function') for (let left = it.gold; left > 0; left -= 9999) services.addGold(p, Math.min(9999, left));
@@ -411,8 +472,10 @@ export function install(ctx, opts = {}) {
           it.handedOver = false;
         }
         it.location = null;
+        delete it.corpse;
         inst.granted.push(rk);
         send({ kind: 'questReward', uid: inst.uid, title: inst.title, item: it.gold ? `${it.gold} gold` : it.name, gold: it.gold ?? 0 });
+        return it.gold ?? 0;
       },
       hasItem: (inst, k, { ownership = false } = {}) => {
         const it = inst.items[k];
@@ -456,17 +519,23 @@ export function install(ctx, opts = {}) {
         const fid = factionOfPerson(inst, k);
         return fid !== null && typeof services.reputation === 'function' ? services.reputation(p, fid) : 0;
       },
-      reveal: (inst, k) => {
+      reveal: (inst, k, readMap) => {
         const pl = inst.places[k];
-        if (!pl) return;
+        if (!pl?.location) return false;
+        const location = exteriorOf(pl.location) ?? pl.location;
+        const travel = services.travel;
+        const entry = travel?.lookup?.(location);
+        if (travel?.lookup && !entry) return false; // retry after the catalogue loads
+        travel?.discover?.(p, location); // false also means the location was already known
         pl.revealed = true;
+        if (readMap) services.automap?.write?.(p, `Read a map of ${entry?.name ?? pl.site ?? location.split('/').at(-1)}.`, { source: 'quest' });
         // The owner's online party members learn where the site is (map knowledge only: the quest, its items and
         // payments stay the owner's), so a helper can travel there with them.
         const party = p.rpg.party;
         const mates = Array.isArray(party?.members) ? party.members.map((m) => ctx.players.get(m.id)).filter((q) => q && q !== p && q.rpg?.party?.id === party.id) : [];
-        for (const who of [p, ...mates]) {
+        for (const who of mates) {
           try {
-            services.travel?.discover?.(who, pl.location);
+            travel?.discover?.(who, location);
           } catch {
             /* not a travel destination */
           }
@@ -493,14 +562,9 @@ export function install(ctx, opts = {}) {
         ctx.dirty(p);
       },
       remoteDungeon: (inst, resource) => pickDungeon(p, inst, resource),
-      localDungeon: (inst, giver) => {
-        const town = exteriorOf(giver?.location ?? locOf(p)) ?? giver?.location ?? locOf(p);
-        const e = services.travel?.lookup?.(town);
-        if (!e || !(e.dungeonType >= 0 && e.dungeonType < 255)) return null; // 255: no dungeon in MAPS
-        const interior = `dungeon:${e.id.slice(5)}`;
-        markersOf(interior);
-        return { location: e.id, interior };
-      },
+      // Place.SetupLocalSite uses a spare remote dungeon to stash resources (e.g. S0000007).
+      // A town's castle or palace dungeon isn't a safe substitute.
+      localDungeon: (inst, giver, resource) => pickDungeon(p, inst, resource),
       individual: (r) => {
         const f = r.factionId !== undefined ? factions?.get(r.factionId)
           : r.by === 'named' ? factionByName.get(String(r.value).replace(/_/g, ' ').toLowerCase()) : null;
@@ -521,8 +585,8 @@ export function install(ctx, opts = {}) {
       // Classic 0x54 play sound (DAGGER.SND index) / Daggerfall Unity PlaySong: heard by the quest owner only.
       sound: (inst, what) => send({ kind: 'questSound', uid: inst.uid, title: inst.title, ...what }),
       transfer: (inst, pl, marker) => questTransfer(p, inst, pl, marker),
-      // Classic 0x1e with person -1 ("teleport pc to"): through the place's own door landing, once it is loaded.
-      teleport: (inst, pl) => {
+      // TeleportPc selects the named spawn marker or the first one.
+      teleport: (inst, pl, marker) => {
         const target = pl.interior ?? pl.location;
         if (!target) return false;
         if (locOf(p) === target) return true;
@@ -533,9 +597,11 @@ export function install(ctx, opts = {}) {
         const portal = services.portals?.into?.(target);
         if (!portal) { Promise.resolve(services.interiors?.survey?.(pl.location ?? exteriorOf(target))).catch(() => {}); return false; }
         if (!services.collision?.instanceWorld?.(target)) { services.collision?.preload?.(target); return false; }
-        const enter = portal.entrances?.[0]?.enter ?? portal.entrances?.[0]?.inner;
+        const spawns = spawnsOf(target);
+        if (spawns === 'pending' || spawnCache.get(target) instanceof Error) return false;
+        const enter = spawns[marker] ?? spawns[0] ?? portal.entrances?.[0]?.enter ?? portal.entrances?.[0]?.inner;
         if (!enter || typeof services.portals.transfer !== 'function') return false;
-        services.portals.transfer(p, { location: target, x: enter.x, y: enter.y ?? 0, z: enter.z, yaw: enter.yaw ?? 0 }, { portal });
+        services.portals.transfer(p, { location: target, x: enter.x, y: enter.floor ?? enter.y ?? 0, z: enter.z, yaw: enter.yaw ?? 0 }, { portal });
         return true;
       },
       /**
@@ -560,9 +626,25 @@ export function install(ctx, opts = {}) {
         if (type === 11) return 40;
         if (type === 13) return 42;
         if (type === 12) return rand() < 0.5 ? 450 : 844;
-        if (type === 6 || type === 10) return null; // vampire clans (package 10/19) and knightly guards: questor default
+        // Person.GetFactionTypeFactionID redirects the nonexistent guard type to an
+        // actual order. Only vampire jobs and the cure follow the player's own clan.
+        if (type === 10) return orderIds.length ? orderIds[Math.floor(rand() * orderIds.length)] : null;
+        if (type === 6) {
+          const clan = /^(P0|\$CUREVAM)/i.test(inst.name)
+            ? p.rpg.conditions?.vampire?.clanFactionId ?? triggerFaction
+            : factions.get(inRegion(7))?.vam;
+          return factions.get(clan)?.type === 6 ? clan : null;
+        }
         const pool = all.filter((f) => f.type === type && !(type === 9 && f.id === 450));
         return pool.length ? pool[Math.floor(rand() * pool.length)].id : null;
+      },
+      personAppearance: (r, person) => {
+        if (r.by !== 'faction_code' && r.by !== 'factiontype') return;
+        const f = factions?.get(person.faction);
+        if (!f) return;
+        if (f.type === 0 && f.id !== 0) person.name = f.name;
+        const flat = f.flats[person.gender === 'female' ? 1 : 0] ?? f.flats[0];
+        if (flat) person.sprite = { archive: flat[0], record: flat[1] };
       },
       // ---- package 17 shared hosts (classic opcodes 0x1b, 0x41, 0x45, 0x48/0x31/0x3a/0x3b, 0x4d, 0x4f, 0x36)
       level: () => Number(p.rpg?.character?.level) || 1,
@@ -574,7 +656,7 @@ export function install(ctx, opts = {}) {
         return Number(services.reputation(p, fid)) || 0;
       },
       fixedSite: (region, mapId) => fixedSite(region, mapId),
-      revealAt: (inst, k, region, mapId) => {
+      revealAt: (inst, k, region, mapId, readMap) => {
         const pl = inst.places[k];
         if (!pl) return;
         const hit = fixedSite(region, mapId);
@@ -584,7 +666,7 @@ export function install(ctx, opts = {}) {
           pl.noBuilding = true;
           pl.fixed = { region, mapId };
         } else if (!inst.notes.includes(`reveal: no MAPS record ${region}/${mapId}`)) inst.notes.push(`reveal: no MAPS record ${region}/${mapId}`);
-        hostFor(p).reveal(inst, k);
+        return hostFor(p).reveal(inst, k, readMap);
       },
       legalRepute: (inst, amount) => {
         const law = services.law;
@@ -599,10 +681,6 @@ export function install(ctx, opts = {}) {
         ctx.emit('questLegalRepute', { player: p, quest: inst.name, uid: inst.uid, region, amount });
       },
       castOnFoe: (inst, k, spell) => {
-        for (const id of owned.get(p.id) ?? []) {
-          const e = ctx.entities.get(id);
-          if (e?._quest?.uid === inst.uid && e._quest.foe === k && !e.dead) e.questSpells = [...(inst.foes[k]?.spells ?? [])];
-        }
         ctx.emit('questCastOnFoe', { player: p, quest: inst.name, uid: inst.uid, foe: k, spell });
       },
       condition: (inst, op, what) => {
@@ -648,12 +726,7 @@ export function install(ctx, opts = {}) {
         const spec = PLACE_TYPES.get(kind);
         if (!spec) return false;
         if (spec.p1 === 0) {
-          const bt = services.portals?.into?.(here)?.meta?.buildingType;
-          if (bt === undefined || bt === null) return false;
-          if (kind === 'house') return HOUSES.has(bt);
-          if (kind === 'shop') return SHOPS.has(bt);
-          if (kind === 'random') return true;
-          return bt === spec.p2;
+          return matchesBuilding(kind, services.portals?.into?.(here)?.meta);
         }
         if (spec.p1 === 1) {
           if (!here.startsWith('dungeon:')) return false;
@@ -732,18 +805,27 @@ export function install(ctx, opts = {}) {
     if (!here || typeof travel.regionLocations !== 'function') return null;
     const busy = new Set(reject);
     const active = ensure(p).active;
-    const scoped = inst.special === 'summoning' && !active.includes(inst) ? [...active, inst] : active;
-    for (const other of scoped) for (const pl of Object.values(other.places)) if (pl.dungeon && pl.interior) busy.add(pl.interior);
-    const types = (resource?.only ? resource.types : []).map((name) => PLACE_TYPES.get(name))
-      .filter((type) => type?.p1 === 1).map((type) => type.p2);
-    const anyType = !types.length || types.includes(-1);
-    const pool = travel.regionLocations(here.regionIndex).filter((l) =>
+    const scoped = active.includes(inst) ? active : [...active, inst];
+    for (const other of scoped) for (const pl of Object.values(other.places)) if (pl.interior?.startsWith('dungeon:')) busy.add(pl.interior);
+    const candidates = travel.regionLocations(here.regionIndex).filter((l) =>
       QUEST_DUNGEON_TYPES.has(l.type) && l.dungeonType >= 0 && l.dungeonType <= MAX_DUNGEON_TYPE
-      && (anyType || types.includes(l.dungeonType)) && !busy.has(`dungeon:${l.id.slice(5)}`));
+      && !busy.has(`dungeon:${l.id.slice(5)}`));
+    const types = (resource?.types ?? []).map((name) => PLACE_TYPES.get(name))
+      .filter((type) => type?.p1 === 1).map((type) => type.p2);
+    // Try the requested type first. Add listed alternatives in order only while
+    // the pool is small. "only" keeps even a single match and forbids widening.
+    let pool = [];
+    for (const type of new Set(types)) {
+      if (type === -1) { pool = candidates; break; }
+      pool.push(...candidates.filter((l) => l.dungeonType === type));
+      if (pool.length >= DUNGEON_POOL_TARGET) break;
+    }
+    if (!types.length || (!resource?.only && pool.length < DUNGEON_POOL_TARGET)) pool = candidates;
     if (!pool.length) return null;
     const e = pool[Math.floor(nextRandom(inst) * pool.length)];
     const interior = `dungeon:${e.id.slice(5)}`;
-    markersOf(interior); // warm the marker survey before the player arrives
+    // bindMarkers loads the floor survey on placement. Declined offers and
+    // unused hideaways must not compile a dungeon scene.
     return { location: e.id, interior };
   }
 
@@ -784,19 +866,117 @@ export function install(ctx, opts = {}) {
     return { x: side, z: -2.6 - 1.5 * ((i + (r >>> 4)) % 6) };
   }
 
-  /**
-   * Where foe `k` #n stands: on its building/dungeon quest person marker (199/11) with that marker's floor, a group
-   * fanned out around it on clear floor; otherwise the door-relative spot used for towns.
-   */
+  function occupiedSpots(p, location) {
+    const occupied = [];
+    for (const e of ctx.entities.values()) {
+      if (e?.location !== location || e.dead || (e.kind !== 'monster' && e.kind !== 'npc')) continue;
+      if (e.visibleTo != null && !(e.visibleTo instanceof Set ? e.visibleTo.has(p.id) : e.visibleTo.includes?.(p.id))) continue;
+      occupied.push(e);
+    }
+    for (const q of ctx.players.values()) {
+      if (locOf(q) !== location || (q !== p && (q.arriving || !ctx.sameScene(p, q)))) continue;
+      occupied.push({ x: q.x, z: q.z, y: q.footY ?? (q.rpg?.portal?.to === location ? q.rpg.portal.footY : undefined) });
+    }
+    return occupied;
+  }
+
+  // A Place can put several actors on the same marker, including one on
+  // furniture intended for an item. Keep the saved marker and the item intact.
+  // Search once per group creation, walking outwards from a clear local floor.
+  function* dungeonFoeSpots(world, marker, occupied, entrance) {
+    function floor(x, z) {
+      if (!world) return { x, z, y: marker.y };
+      const y = world.heightAt(x, z, marker.y);
+      if (!Number.isFinite(y) || Math.abs(y - marker.y) > FLOOR_REACH || !world.isClear(x, z, y)) return null;
+      return { x, z, y };
+    }
+    function* ring(center, radius, count) {
+      for (let i = 0; i < count; i++) {
+        const a = i * 2 * Math.PI / count;
+        yield floor(center.x + radius * Math.cos(a), center.z + radius * Math.sin(a));
+      }
+    }
+    let anchor = floor(marker.x, marker.z);
+    for (let r = 0.25; !anchor && r <= 2; r += 0.25) {
+      for (const point of ring(marker, r, 16)) {
+        if (point) { anchor = point; break; }
+      }
+    }
+    if (!anchor) {
+      // A broken marker must not strand a required kill in the void. Use
+      // the same surveyed entrance as a site without any markers.
+      if (entrance) yield* dungeonFoeSpots(world, entrance, occupied);
+      return;
+    }
+    // Leave room for combat's rounding to centimetres.
+    const free = at => !occupied.some(e => {
+      if (Math.abs(e.y - at.y) > 2 * AMBUSH_RADIUS) return false;
+      return Math.hypot(e.x - at.x, e.z - at.z) < 2 * AMBUSH_RADIUS + 0.02;
+    });
+    if (free(anchor)) yield anchor;
+    for (let i = 1; i <= 3; i++) {
+      for (const point of ring(anchor, 1.4 * i, 12 * i)) {
+        if (!point || !free(point)) continue;
+        if (world) {
+          const end = world.move(anchor.x, anchor.z, point.x, point.z, { y: anchor.y });
+          if (Math.hypot(end.x - point.x, end.z - point.z, end.y - point.y) > 0.001) continue;
+        }
+        yield point;
+      }
+    }
+  }
+
+  // CreateFoe.PlaceFoeFreely: probe both sides just outside the default
+  // 70° field of view. Check reachable floor and allow room for another
+  // 0.65 m radius body. Never spend the quest RNG on geometry retries.
+  function ambushSpot(location, origin, seed, occupied) {
+    const { x, y, z, yaw } = origin;
+    const collision = services.collision;
+    const world = collision?.instanceWorld?.(location);
+    // Without game data the collision service explicitly uses an open plane.
+    const checkPath = collision?.canWalkSegment && collision.status?.(location)?.status !== 'fallback';
+    const [min, max] = location.startsWith('wilderness:') ? [8, 25] : [5, 20];
+    const side = seed & 1 ? 1 : -1;
+    const angle = (70 + ((seed >>> 1) % 400) / 100) * Math.PI / 180;
+    const distance = min + (max - min) * (seed >>> 10) / 0x400000;
+    function probe(a, d) {
+      let tx = x + d * Math.sin(a), tz = z - d * Math.cos(a);
+      if (!checkPath && collision?.nearestClear) {
+        const clear = collision.nearestClear(location, tx, tz, 1, y);
+        if (!clear) return null;
+        tx = clear.x; tz = clear.z;
+      }
+      const ground = collision?.groundAt ? collision.groundAt(location, tx, tz, y) : y;
+      if (collision?.groundAt && !Number.isFinite(ground)) return null;
+      if (Number.isFinite(y) && Math.abs(ground - y) > 4) return null;
+      if (world?.isClear && !world.isClear(tx, tz, ground, AMBUSH_RADIUS)) return null;
+      for (const e of occupied) {
+        if (Math.abs(e.y - ground) > 2 * AMBUSH_RADIUS) continue;
+        if (Math.hypot(e.x - tx, e.z - tz) < 2 * AMBUSH_RADIUS) return null;
+      }
+      if (checkPath && !collision.canWalkSegment(location, x, z, tx, tz, y)) return null;
+      return { x: tx, z: tz, y: ground };
+    }
+    // Tight rooms may only open closer or behind the player. These points
+    // must pass the same checks as the preferred ones.
+    for (const d of [distance, min, (distance + min) / 2, 3, 1.5]) {
+      const spot = probe(yaw + side * angle, d) ?? probe(yaw - side * angle, d);
+      if (spot) return spot;
+    }
+    return probe(yaw + Math.PI, 2);
+  }
+
   function foeSpot(inst, k, f, n) {
     const w = whereOf(inst, f);
     if (f.ambushAt) {
-      const { x, y, z, yaw } = f.ambushAt;
-      const a = yaw + (n + 1) * 2.4;
-      const targetX = x + 4 * Math.sin(a);
-      const targetZ = z + 4 * Math.cos(a);
-      const clear = services.collision?.nearestClear?.(w.location, targetX, targetZ, 4, y);
-      return { w, x: clear?.x ?? targetX, z: clear?.z ?? targetZ, y: clear?.y ?? y };
+      const origin = f.ambushAt;
+      // Older saves recorded the player position alone, and have already
+      // counted this encounter. Retain the old behind-player fallback only
+      // for those members if their original scene cannot be surveyed.
+      const spot = origin.spots?.[n % f.count] ??
+        ambushSpot(w.location, origin, hash32(`${inst.uid}:${k}:${n}:ambush`), []) ??
+        { x: origin.x - 2 * Math.sin(origin.yaw), z: origin.z + 2 * Math.cos(origin.yaw), y: origin.y };
+      return { w, x: spot.x, z: spot.z, y: spot.y, yaw: Math.atan2(origin.x - spot.x, spot.z - origin.z) };
     }
     if (f.spawnAt && f.spawnAt.id !== null && Number.isFinite(f.spawnAt.x)) {
       const a = (n * 2.4) % (2 * Math.PI);
@@ -812,19 +992,18 @@ export function install(ctx, opts = {}) {
     return { w, x: at.x, z: at.z, y: undefined };
   }
 
-  function makeFoe(p, inst, k, f, n) {
+  function makeFoe(p, inst, k, f, n, position) {
     const level = Number(p.rpg?.character?.level) || 1;
+    const { w, ...at } = position ?? foeSpot(inst, k, f, n);
     if (typeof services.createEnemy === 'function') {
       // Combat builds the real classic enemy (EnemyBasics stats, careers, spells, loot, AI); quests own the rest.
-      const { w, ...at } = foeSpot(inst, k, f, n);
       const id = entityId(p, inst, 'foe', k, n);
-      const e = services.createEnemy(w.location, f.mobile, at.x, at.z, { id, level, gender: f.gender, yaw: 0, origin: 'quest', key: id, ...(Number.isFinite(at.y) ? { y: at.y } : {}), ...(f.spells?.length ? { questSpells: [...f.spells] } : {}) });
+      const e = services.createEnemy(w.location, f.mobile, at.x, at.z, { id, level, gender: f.gender, yaw: at.yaw ?? 0, origin: 'quest', key: id, ...(Number.isFinite(at.y) ? { y: at.y } : {}) });
       if (e) {
         ctx.entities.delete(e.id); // the caller registers it with the quest bookkeeping
         return Object.assign(e, {
           name: f.mobile >= 128 ? `${f.name} the ${f.kind}` : f.kind,
           quest: inst.title, visibleTo: [p.id], _quest: { owner: p.id, uid: inst.uid, foe: k },
-          ...(f.spells?.length ? { questSpells: [...f.spells] } : {}),
           ...(f.team !== undefined ? { questTeam: f.team } : {}),
         });
       }
@@ -838,7 +1017,6 @@ export function install(ctx, opts = {}) {
       level, armor: 6, loot: 'A', attackFrames: 6, hitFrame: 3, origin: 'quest-fallback',
     };
     const hp = m.health[0] + Math.floor(nextRandom(inst) * (m.health[1] - m.health[0] + 1));
-    const { w, ...at } = foeSpot(inst, k, f, n);
     return {
       id: entityId(p, inst, 'foe', k, n),
       kind: 'monster',
@@ -847,7 +1025,7 @@ export function install(ctx, opts = {}) {
       x: at.x,
       z: at.z,
       ...(Number.isFinite(at.y) ? { y: at.y } : {}),
-      yaw: 0,
+      yaw: at.yaw ?? 0,
       hp,
       maxHp: hp,
       level: m.level,
@@ -868,12 +1046,27 @@ export function install(ctx, opts = {}) {
     };
   }
 
-  const HOUSES = new Set([17, 18, 19, 20, 21, 22]);
+  // Place.validBuildingTypes, validHouseTypes and validShopTypes differ even for shops.
+  const RANDOM_BUILDINGS = new Set([0, 2, 3, 5, 6, 8, 9, 11, 12, 13, 14, 15, 17, 18, 19, 20]);
+  const HOUSES = new Set([17, 18, 19, 20]);
   const SHOPS = new Set([0, 2, 5, 6, 7, 8, 9, 12, 13]);
+  function matchesBuilding(kind, meta) {
+    const t = meta?.buildingType;
+    if (t == null) return false;
+    if (kind === 'house') return HOUSES.has(t);
+    if (kind === 'shop') return SHOPS.has(t);
+    if (kind === 'random') return RANDOM_BUILDINGS.has(t);
+    if (kind === 'public') return t < 17; // generated person's home in a public building
+    if (kind === 'magery') return t === 11 && meta.factionId === 40;
+    if (kind === 'fighters') return t === 11 && meta.factionId === 41;
+    return PLACE_TYPES.get(kind)?.p2 === t;
+  }
+
   /** Binds quest places to real buildings once the interiors feature has surveyed the town. */
-  function bindPlaces(inst) {
+  function bindPlaces(p, inst) {
     const at = services.portals?.at;
     if (typeof at !== 'function') return;
+    let busy, assigned;
     for (const [pk, pl] of Object.entries(inst.places)) {
       if (pl.interior || pl.noBuilding || pl.dungeon || pl.scope === 'permanent') continue;
       const selectedHome = pl.home && inst.people[pk.slice(5)]?.homeBuilding;
@@ -900,20 +1093,32 @@ export function install(ctx, opts = {}) {
       }
       if (!list.length) {
         // Survey the chosen buildings before the letter or journal sends the player there.
-        if (required && services.interiors?.status?.(pl.location) === 'none') services.interiors.survey(pl.location).catch(() => {});
+        if ((pl.reserved || required) && services.interiors?.status?.(pl.location) === 'none') services.interiors.survey(pl.location).catch(() => {});
         continue;
       }
-      const code = PLACE_TYPES.get(pl.building ?? '')?.p2;
-      let match = list.filter((x) => {
-        const t = x.meta.buildingType;
-        if (pl.building === 'house') return HOUSES.has(t);
-        if (pl.building === 'shop') return SHOPS.has(t);
-        if (pl.building === 'public') return !HOUSES.has(t); // a quest person's home building
-        if (code === undefined || code < 0) return true;
-        return t === code;
-      });
-      if (!match.length && inst.special === 'invitation' && pl.building === 'house1') {
-        match = list.filter((x) => HOUSES.has(x.meta.buildingType));
+      // Place.IsBuildingAssigned reserves sites per player, including the other
+      // place symbols of this quest. A single guild hall may host several roles.
+      if (!busy) {
+        busy = new Set();
+        for (const other of ensure(p).active) {
+          if (other === inst) continue;
+          for (const place of Object.values(other.places)) if (place.interior) busy.add(place.interior);
+        }
+        assigned = new Set(Object.values(inst.places).map((place) => place.interior).filter(Boolean));
+      }
+      const available = (x) => x.meta.hasQuestMarker !== false &&
+        x.meta.factionId !== 42 && x.meta.factionId !== 108 && !busy.has(x.to) &&
+        (x.meta.buildingType === 11 || !assigned.has(x.to)) && !services.ownsBuilding?.(p, x);
+      let match = list.filter((x) => matchesBuilding(pl.building, x.meta) && available(x));
+      // Place.SetupLocalSite can use another ordinary house when the requested
+      // subtype has no eligible interior. Keep remote letters in their named town.
+      if (!match.length && (/^house[1-6]$/.test(pl.building) || (pl.home && !selectedHome))) {
+        match = list.filter((x) => HOUSES.has(x.meta.buildingType) && available(x));
+      }
+      // Some towns have no unassigned marked residence. Keep the existing
+      // reachable public fallback only after trying the job and house types.
+      if (!match.length && pl.home && !selectedHome) {
+        match = list.filter((x) => matchesBuilding('public', x.meta) && available(x));
       }
       if (!match.length && required) {
         const region = services.travel?.lookup?.(pl.location)?.regionIndex;
@@ -923,7 +1128,7 @@ export function install(ctx, opts = {}) {
         if (towns.length) {
           const next = towns[Math.floor(nextRandom(inst) * towns.length)].id;
           pl.location = next;
-          for (const resource of [...Object.values(inst.people), ...Object.values(inst.items)]) {
+          for (const resource of [...Object.values(inst.people), ...Object.values(inst.foes), ...Object.values(inst.items)]) {
             if (resource.place !== pk) continue;
             if (resource.home && pl.home) resource.home = next;
             if (resource.location) resource.location = next;
@@ -939,6 +1144,7 @@ export function install(ctx, opts = {}) {
       }
       const pick = match[hash32(`${inst.uid}:${pl.building}:${pl.location}`) % match.length];
       pl.interior = pick.to;
+      assigned.add(pick.to);
       pl.label = pick.label;
       if (pick.meta?.buildingName) pl.buildingName = pick.meta.buildingName;
       const entrance = pick.entrances?.[0];
@@ -967,72 +1173,79 @@ export function install(ctx, opts = {}) {
       place.clueLearned = true;
     }
   }
-  /**
-   * Puts items placed in a dungeon on one of its quest item markers (Place.AssignQuestResource: `marker n` when the
-   * script names one, else a random item marker). A remote dungeon with no markers is replaced, as Daggerfall Unity
-   * never selects one.
-   */
-  function bindMarkers(p, inst) {
-    for (const it of Object.values(inst.items)) {
-      if (!it.location || it.held || it.handedOver || it.markerAt || !it.place) continue;
-      const pl = inst.places[it.place];
-      if (!pl?.interior || it.location !== pl.location) continue;
-      const list = markersOf(pl.interior);
-      if (list === 'pending' || markerCache.get(pl.interior) instanceof Error) continue;
-      if (!pl.interior.startsWith('dungeon:')) {
-        // A building without item markers keeps the door-relative spot (snapped onto clear floor when shown).
-        if (list instanceof Error || !list.length) { it.markerAt = { id: null }; continue; }
-      } else if (list instanceof Error || !list.length) {
-        if (pl.dungeon && !pl.revealed && (pl.rejected?.length ?? 0) < 5) {
-          pl.rejected = [...(pl.rejected ?? []), pl.interior];
-          const d = pickDungeon(p, inst, defOf(inst.name)?.resources.get(it.place), pl.rejected);
-          if (d) Object.assign(pl, d);
-          it.location = pl.location;
-        } else if (!inst.notes.includes(`no quest marker in ${pl.interior}`)) inst.notes.push(`no quest marker in ${pl.interior}`);
-        continue;
-      }
-      const m = it.marker !== null && it.marker !== undefined && list[it.marker] ? list[it.marker] : list[hash32(`${inst.uid}:${pl.interior}`) % list.length];
-      it.markerAt = { id: m.id, ...(m.block ? { block: m.block } : {}), x: m.x, y: m.floor ?? m.y, z: m.z };
+  function replaceDungeon(inst, key, destination) {
+    Object.assign(inst.places[key], destination);
+    delete inst.places[key].selectedMarker;
+    for (const resource of [...Object.values(inst.people), ...Object.values(inst.foes), ...Object.values(inst.items)]) {
+      if (resource.place !== key || !resource.location) continue;
+      resource.location = destination.location;
+      delete resource.spawnAt;
+      if ('markerAt' in resource) resource.markerAt = null;
     }
   }
 
-  /** People and foes placed in a building or dungeon stand on its quest person markers (distinct per resource). */
-  function bindSpawns(p, inst) {
-    const things = [...Object.entries(inst.people).map(([k, v]) => [`p:${k}`, v]), ...Object.entries(inst.foes).map(([k, v]) => [`f:${k}`, v])];
-    for (const [k, t] of things) {
-      if (!t.place || t.spawnAt || !t.location) continue;
+  // Place.GetSiteMarker chooses one marker per place symbol, in instruction order.
+  // An indexed placement can override it for one resource without moving the others.
+  function siteMarker(inst, pl, { kind, index }) {
+    const location = pl.interior;
+    const preferred = kind === 'item' ? markersOf : spawnsOf;
+    const alternate = kind === 'item' ? spawnsOf : markersOf;
+    let list = preferred(location);
+    if (list === 'pending' || (kind === 'item' ? markerCache : spawnCache).get(location) instanceof Error) return;
+    let fallback;
+    if (!list.length) {
+      list = alternate(location);
+      if (list === 'pending' || (kind === 'item' ? spawnCache : markerCache).get(location) instanceof Error) return;
+      if (!list.length) return null;
+      fallback = kind === 'item' ? 'spawn' : 'item';
+    }
+    const m = (!fallback && index != null ? list[index] : null) ?? list[hash32(`${inst.uid}:${location}`) % list.length];
+    return { id: m.id, ...(m.block ? { block: m.block } : {}), x: m.x, y: m.floor ?? m.y, z: m.z,
+      ...(fallback ? { fallback } : {}) };
+  }
+
+  function bindMarkers(p, inst) {
+    // Older saves can have an assigned item but no marker on the site.
+    // Recover it before a newly arrived actor can roll a different marker.
+    // Never use an indexed override or corpse as the shared marker.
+    const restore = (resource, field) => {
+      const pl = inst.places[resource.place];
+      if (!pl?.interior || pl.selectedMarker || pl.markerPreference || resource.location !== pl.location ||
+          resource.marker != null || resource.corpse || resource[field]?.id == null) return;
+      pl.selectedMarker = resource[field];
+    };
+    for (const t of Object.values(inst.people)) restore(t, 'spawnAt');
+    for (const t of Object.values(inst.foes)) restore(t, 'spawnAt');
+    for (const t of Object.values(inst.items)) restore(t, 'markerAt');
+    function bind(t, kind, field) {
+      if (!t.place || !t.location || t.held || t.handedOver || t.removed) return;
       const pl = inst.places[t.place];
-      if (!pl?.interior || t.location !== pl.location) continue;
-      const list = spawnsOf(pl.interior);
-      if (list === 'pending' || spawnCache.get(pl.interior) instanceof Error) continue;
-      if (pl.interior.startsWith('dungeon:') && (list instanceof Error || !list.length)) {
-        // Place.SelectRemoteDungeonSite only picks dungeons with the markers a quest needs: an unrevealed site is
-        // replaced; a revealed one falls back to its quest item markers so the person or foe is still reachable.
+      if (!pl?.interior || t.location !== pl.location) return;
+      // Preserve placements already committed by older saves.
+      if (t[field]) return;
+      const pref = pl.markerPreference ??= { kind, index: t.marker ?? null };
+      const selected = pl.selectedMarker ?? siteMarker(inst, pl, pref);
+      if (selected === undefined) return; // still loading, or a retryable load error
+      if (selected === null) {
         if (pl.dungeon && !pl.revealed && (pl.rejected?.length ?? 0) < 5) {
           pl.rejected = [...(pl.rejected ?? []), pl.interior];
-          const d = pickDungeon(p, inst, defOf(inst.name)?.resources.get(t.place), pl.rejected);
-          if (d) {
-            Object.assign(pl, d);
-            for (const x of [...Object.values(inst.people), ...Object.values(inst.foes), ...Object.values(inst.items)]) if (x.place === t.place) { x.location = pl.location; delete x.spawnAt; if ('markerAt' in x) x.markerAt = null; }
-          }
-          continue;
+          const next = pickDungeon(p, inst, defOf(inst.name)?.resources.get(t.place), pl.rejected);
+          if (next) { replaceDungeon(inst, t.place, next); return; }
         }
-        const items = spawnsOf(pl.interior, spawnItemCache, 'questItemMarkers');
-        if (items === 'pending') continue;
-        if (Array.isArray(items) && items.length) {
-          const m = items[hash32(`${inst.uid}:${k}`) % items.length];
-          t.spawnAt = { id: m.id, x: m.x, y: m.floor ?? m.y, z: m.z, fallback: 'item' };
-          continue;
-        }
+        const note = `no quest marker in ${pl.interior}`;
+        if (!inst.notes.includes(note)) inst.notes.push(note);
+        // Keep a fixed or already disclosed site reachable at the door.
+        t[field] = { id: null };
+        return;
       }
-      if (list instanceof Error || !list.length) { t.spawnAt = { id: null }; continue; }
-      // An explicit index addresses the authored list. Otherwise, use a free marker when possible.
-      const used = new Set(things.filter(([k2, o]) => k2 !== k && o.spawnAt?.id && o.place === t.place).map(([, o]) => o.spawnAt.id));
-      const free = list.filter((m) => !used.has(m.id));
-      const pool = free.length ? free : list;
-      const m = list[t.marker] ?? pool[hash32(`${inst.uid}:${k}`) % pool.length];
-      t.spawnAt = { id: m.id, x: m.x, y: m.floor ?? m.y, z: m.z };
+      pl.selectedMarker = selected;
+      const override = t.marker != null && (pref.kind !== kind || pref.index !== t.marker);
+      const spot = override ? siteMarker(inst, pl, { kind, index: t.marker }) : selected;
+      if (spot) t[field] = spot;
     }
+    for (const t of Object.values(inst.people)) bind(t, 'spawn', 'spawnAt');
+    for (const t of Object.values(inst.foes)) bind(t, 'spawn', 'spawnAt');
+    for (const t of Object.values(inst.items)) bind(t, 'item', 'markerAt');
   }
 
   const doorOf = (pl) => {
@@ -1118,6 +1331,30 @@ export function install(ctx, opts = {}) {
   }
 
   /** Brings ctx.entities in line with the player's quest state. */
+  // Apply restraint once per spawn. Combat can provoke a restrained foe and later syncs must
+  // preserve that transition. The queue cursor belongs to the entity, including in groups.
+  function syncFoe(e, f, n) {
+    if (!e || e.dead) return;
+    if (f.restrained && !e._questRestrained && !f.provoked?.includes(n)) {
+      e.hostile = false;
+      e._questRestrained = true;
+      e._targetId = null;
+      e._pursuit = null;
+      e._pending = [];
+    } else if (e._questRestrained && !f.restrained) {
+      e.hostile = true;
+      delete e._questRestrained;
+    } else if (e._questRestrained && e.hostile === true && !f.provoked?.includes(n)) {
+      (f.provoked ??= []).push(n);
+    }
+    if (!f.spells?.length || !services.assignQuestSpell) return;
+    while (!e.dead && (e._questSpellIndex ?? 0) < f.spells.length) {
+      const i = e._questSpellIndex ?? 0;
+      e._questSpellIndex = i + 1;
+      services.assignQuestSpell(e, f.spells[i]);
+    }
+  }
+
   function syncEntities(p) {
     const q = p.rpg?.quests;
     const waiting = new Map();
@@ -1134,6 +1371,7 @@ export function install(ctx, opts = {}) {
     const want = new Map();
     const wantAt = new Map(); // id -> location the entity should be in (people and items)
     const wantMarker = new Map();
+    const foes = new Map();
     const unsnapped = new Set(); // items shown before their instance's collision was ready
     if (q && ctx.players.get(p.id) === p) {
       for (const inst of q.active) {
@@ -1145,7 +1383,7 @@ export function install(ctx, opts = {}) {
           const w = whereOf(inst, person);
           const inside = /^(dungeon|interior):/.test(w.location ?? '');
           if (inside && !person.spawnAt) {
-            waitingOn(spawnCache, w.location);
+            waitingOn(spawnCache, w.location) || waitingOn(markerCache, w.location);
             continue;
           }
           const marked = inside && person.spawnAt.id !== null;
@@ -1156,7 +1394,7 @@ export function install(ctx, opts = {}) {
             if (!placed.snapped) unsnapped.add(id);
           }
           wantAt.set(id, w.location);
-          if (marked && person.marker != null) wantMarker.set(id, person.spawnAt.id);
+          if (marked) wantMarker.set(id, person.spawnAt.id);
           want.set(id, () => ({
             id, kind: 'npc', role: 'townsfolk', title: 'Resident', name: person.name, location: w.location,
             x: at.x, z: at.z, ...(Number.isFinite(at.y) ? { y: at.y } : {}),
@@ -1168,25 +1406,65 @@ export function install(ctx, opts = {}) {
         for (const [k, f] of Object.entries(inst.foes)) {
           if (!f.location || f.removed) continue;
           const alive = f.count * Math.max(1, f.ambush || 1) - f.kills;
-          if (alive > 0 && !f.spawnAt && f.place && waitingOn(spawnCache, whereOf(inst, f).location)) continue;
-          for (let n = 0; n < alive; n++) {
-            const id = entityId(p, inst, 'foe', k, f.kills + n);
-            want.set(id, () => makeFoe(p, inst, k, f, f.kills + n));
-            wantAt.set(id, whereOf(inst, f).location); // re-homed (alive only) when its place binds later
-            if (f.marker != null && f.spawnAt?.id != null) wantMarker.set(id, f.spawnAt.id);
+          if (alive > 0 && !f.spawnAt && f.place) {
+            const location = whereOf(inst, f).location;
+            if (/^(dungeon|interior):/.test(location)) {
+              waitingOn(spawnCache, location) || waitingOn(markerCache, location);
+              continue;
+            }
+          }
+          if (alive <= 0) continue;
+          // Previous saves counted kills without recording which group member died.
+          const members = (f.members ??= []);
+          const total = f.kills + alive;
+          for (let n = f.kills + members.length; n < total; n++) members.push(n);
+          const site = whereOf(inst, f);
+          const marker = f.spawnAt?.id != null ? f.spawnAt : site.door;
+          let positions, occupied;
+          for (const n of members) {
+            const id = entityId(p, inst, 'foe', k, n);
+            const wave = f.waves?.[Math.floor(n / f.count)];
+            want.set(id, () => {
+              if (wave || f.ambushAt || !site.location?.startsWith('dungeon:') || !marker) {
+                return makeFoe(p, inst, k, wave ? { ...f, location: wave.location, ambushAt: wave.at } : f, n);
+              }
+              if (!positions) {
+                const col = services.collision;
+                const area = col?.status?.(site.location);
+                if (area?.status === 'loading' || area?.status === 'unavailable') {
+                  if (area.status === 'unavailable') waiting.set(site.location, { status: 'failed', error: area.reason });
+                  else if (!waiting.has(site.location)) waiting.set(site.location, { status: 'loading' });
+                  return null;
+                }
+                occupied = occupiedSpots(p, site.location);
+                positions = dungeonFoeSpots(col?.instanceWorld?.(site.location), marker, occupied, marker !== site.door ? site.door : null);
+              }
+              const at = positions.next().value;
+              if (!at) return null; // Recheck remaining members when space opens. Never move a living foe.
+              const e = makeFoe(p, inst, k, f, n, { w: site, ...at });
+              occupied.push(e);
+              return e;
+            });
+            foes.set(id, { f, n });
+            wantAt.set(id, wave?.location ?? site.location);
+            if (f.spawnAt?.id != null) wantMarker.set(id, f.spawnAt.id);
           }
         }
         for (const [k, it] of Object.entries(inst.items)) {
           if (!it.location || it.held || it.handedOver) continue;
           const id = entityId(p, inst, 'item', k);
+          // Corpses expire and are not serialized. Leave unclaimed quest
+          // evidence at the death position if the body is no longer there.
+          const body = it.corpse && ctx.entities.get(it.corpse);
+          if (body?.dead && body._claimedBy == null) continue;
           const ground = itemArt(it.art, p.rpg.character, { ground: true });
           const w = whereOf(inst, it);
           const inside = /^(dungeon|interior):/.test(w.location ?? '');
           if (inside && !it.markerAt) {
-            waitingOn(markerCache, w.location);
+            waitingOn(markerCache, w.location) || waitingOn(spawnCache, w.location);
             continue;
           }
-          const onMarker = inside && it.markerAt.id !== null && Number.isFinite(it.markerAt.x);
+          const onMarker = (inside || !!it.corpse) && it.markerAt?.id != null && Number.isFinite(it.markerAt.x);
           let at = onMarker ? { x: -it.markerAt.x, z: it.markerAt.z } : near(w.door, spot(id, 5));
           let snapped = true;
           if (!onMarker && inside) {
@@ -1202,6 +1480,7 @@ export function install(ctx, opts = {}) {
           if (!snapped) unsnapped.add(id);
           const inDungeon = onMarker;
           wantAt.set(id, w.location);
+          if (onMarker) wantMarker.set(id, it.markerAt.id);
           want.set(id, () => ({
             id, kind: 'questItem', name: it.name, location: w.location, x: -at.x, z: at.z,
             ...(inDungeon ? { y: it.markerAt.y, marker: it.markerAt.id } : {}),
@@ -1230,11 +1509,14 @@ export function install(ctx, opts = {}) {
       else if (cur && cur._unsnapped && !unsnapped.has(id)) ctx.entities.delete(id); // collision arrived: re-place
       if (!ctx.entities.has(id)) {
         const e = make();
+        if (!e) continue;
         if (marker !== undefined) e._questMarker = marker;
         if (unsnapped.has(id)) e._unsnapped = true;
         ctx.entities.set(id, e);
         mine.add(id);
       }
+      const foe = foes.get(id);
+      if (foe) syncFoe(ctx.entities.get(id), foe.f, foe.n);
     }
     owned.set(p.id, mine);
     waitingForMarkers.set(p, waiting);
@@ -1260,8 +1542,8 @@ export function install(ctx, opts = {}) {
     if (!gone) {
       for (const inst of ensure(p).active) {
         for (const person of Object.values(inst.people)) {
-          if (person.questor && person.entityId && (person.hidden || person.destroyed)) want.people.add(person.entityId);
-          if (person.individual !== undefined && person.location) want.individuals.add(person.individual);
+          if (person.questor && person.entityId && (person.hidden || person.destroyed || person.moved)) want.people.add(person.entityId);
+          if (person.individual !== undefined && (person.location || person.hidden || person.destroyed)) want.individuals.add(person.individual);
         }
       }
     }
@@ -1270,14 +1552,36 @@ export function install(ctx, opts = {}) {
       for (const id of want.people) if (!had.people.has(id)) npcs.setPersonAway?.(id, p.id, true);
       for (const id of had.people) if (!want.people.has(id)) npcs.setPersonAway?.(id, p.id, false);
       for (const f of want.individuals) if (!had.individuals.has(f)) npcs.setIndividualAway?.(f, p.id, true);
-      // Individuals released by the quest itself (finish, npc at home) are cleared there; a leaving player keeps the
-      // record so the next join re-applies it.
+      for (const f of had.individuals) if (!want.individuals.has(f)) npcs.setIndividualAway?.(f, p.id, false);
     } catch { /* NPC feature absent */ }
     if (gone) awayNow.delete(p.id);
     else awayNow.set(p.id, want);
   }
 
   // ---------------------------------------------------------------- running quests
+
+  // Quest.TombstoneQuest keeps the outcome in conversation for one week.
+  // Cache only rendered lines on the bounded completion record, not the
+  // instance and its private actors. No reward or task RNG is consumed.
+  function outcomeDialogue(p, inst, def) {
+    if (!def) return {};
+    const host = hostFor(p);
+    const render = (id, variant) => host.text({ ...inst }, id, { variant, onName: () => {} });
+    const id = inst.success ? MSG.SUCCESS_RUMOUR : MSG.FAILURE_RUMOUR;
+    const rumor = def.messages.has(id) ? id : MSG.DURING;
+    const variants = def.messages.get(rumor)?.variants.map((_, i) => render(rumor, i));
+    const giver = inst.giver?.id && Object.values(inst.people).some(person => person.questor);
+    const greeting = giver && render(inst.success ? MSG.SUCCESS_GREETING : MSG.FAILURE_GREETING, 0);
+    return {
+      ...(variants?.length ? { rumour: { id: rumor, variants } } : {}),
+      ...(greeting ? { greeting, giverId: inst.giver.id } : {}),
+    };
+  }
+
+  function recentOutcomes(p) {
+    const cutoff = nowFor(p) - POST_QUEST_MINUTES;
+    return ensure(p).done.filter(d => d.endedAt >= cutoff);
+  }
 
   function finish(p, q, inst) {
     const def = defOf(inst.name);
@@ -1286,7 +1590,7 @@ export function install(ctx, opts = {}) {
     }
     q.active = q.active.filter((x) => x !== inst);
     const doneLog = inst.log.length ? inst.log.map((e) => e.text).slice(-4) : (inst.messages ?? []).map((m) => m.text).slice(-2);
-    q.done.unshift({ uid: inst.uid, name: inst.name, title: inst.title, result: inst.status, endedAt: inst.endedAt, giver: inst.giver?.name ?? null, log: doneLog });
+    q.done.unshift({ uid: inst.uid, name: inst.name, title: inst.title, result: inst.status, endedAt: inst.endedAt, giver: inst.giver?.name ?? null, log: doneLog, ...outcomeDialogue(p, inst, def) });
     q.done.length = Math.min(q.done.length, MAX_DONE);
     ctx.notify(p, { kind: 'questEnd', uid: inst.uid, title: inst.title, result: inst.status });
     // Ordinary offers carry their Quest.FactionId; special starts keep the faction their trigger supplied.
@@ -1369,9 +1673,8 @@ export function install(ctx, opts = {}) {
     const host = hostFor(p);
     for (const inst of [...q.active]) {
       for (const k of Object.keys(inst.people)) assignHome(inst, k); // saves from before quest people had homes
-      bindPlaces(inst);
+      bindPlaces(p, inst);
       bindMarkers(p, inst);
-      bindSpawns(p, inst);
       const def = defOf(inst.name);
       if (!def) {
         inst.unavailable = true;
@@ -1394,11 +1697,16 @@ export function install(ctx, opts = {}) {
         }
       }
       for (let pass = 0; pass < 4 && inst.status === 'active'; pass++) updateQuest(def, inst, host, nowFor(p));
+      // GiveItem can run in a killed task or later, after the last foe dropped its inventory.
+      for (const [k, f] of Object.entries(inst.foes)) {
+        if (f.lastBody && f.holds.length && f.kills >= f.count * Math.max(1, f.ambush || 1)) {
+          dropFoeItems(inst, k, f);
+        }
+      }
       // Things placed by this update stand on their markers straight away when those are already known.
-      bindPlaces(inst);
+      bindPlaces(p, inst);
       markQuestClues(p, inst);
       bindMarkers(p, inst);
-      bindSpawns(p, inst);
       if (inst.status !== 'active') finish(p, q, inst);
     }
     syncEntities(p);
@@ -1458,8 +1766,7 @@ export function install(ctx, opts = {}) {
     }
     const day = Math.floor(worldMinutes() / 1440);
     const seed = hash32(`${p.id}:${giver.id}:${day}:${q.seq}`);
-    // Skip an impossible site, such as a local dungeon in a town without one or a required dungeon type
-    // absent from this region. Daggerfall Unity draws another quest when site setup fails.
+    // Daggerfall Unity draws another quest when site setup fails.
     let entry, uid, inst;
     for (let i = 0; i < pool.length; i++) {
       entry = pool[(seed + i) % pool.length];
@@ -1468,10 +1775,11 @@ export function install(ctx, opts = {}) {
       inst = createInstance(entry.def, {
         uid, seed,
         giver: { ...giver, gender: giver.gender, factionName: giver.factionName ?? factionNameOf(factionId ?? giver.faction) },
-        host: hostFor(p), now: nowFor(p),
+        host: hostFor(p, factionId), now: nowFor(p),
       });
-      if (!Object.entries(inst.places).some(([key, pl]) =>
-        !pl.interior && (pl.local || (pl.dungeon && entry.def.resources.get(key)?.only)))) break;
+      bindPlaces(p, inst);
+      if (!Object.values(inst.places).some((pl) => (pl.dungeon && !pl.interior) ||
+          (pl.scope === 'local' && !pl.dungeon && !pl.home && pl.noBuilding))) break;
       inst = null;
     }
     if (!inst) fail(`${giver.name} has no work for you right now.`);
@@ -1479,7 +1787,6 @@ export function install(ctx, opts = {}) {
     inst.factionId = questFactionId(group, giver);
     const town = townName(giver.location);
     if (town) inst.giver.townName = town;
-    bindPlaces(inst);
     inst.report = { source: entry.source, approximations: entry.analysis.approximations.slice(0, 12), ignored: entry.analysis.ignored.length };
     const offerText = hostFor(p).text(inst, MSG.OFFER) ?? '';
     q.offer = { id: uid, name: entry.name, title: inst.title, text: offerText, giver: { id: giver.id, name: giver.name }, inst };
@@ -1592,6 +1899,7 @@ export function install(ctx, opts = {}) {
     if (individual !== null && e.location !== locOf(p)) return;
     for (const inst of p.rpg.quests.active) {
       for (const person of Object.values(inst.people)) {
+        if (person.hidden || person.destroyed) continue;
         const giverClick = person.entityId === e.id && !person.moved;
         const ownClick = e._quest?.owner === p.id && e._quest?.uid === inst.uid && inst.people[e._quest.person] === person;
         // The authored individual counts while the quest has not moved them elsewhere.
@@ -1613,6 +1921,34 @@ export function install(ctx, opts = {}) {
     }
   });
 
+  function dropFoeItems(inst, foe, f) {
+    for (const k of f.holds) {
+      const it = inst.items[k];
+      if (!it || it.holder !== foe) continue;
+      it.handedOver = false;
+      it.holder = null;
+      if (f.lastBody) {
+        const { id, location, x, y, z } = f.lastBody;
+        it.held = false;
+        it.corpse = id;
+        it.location = location;
+        it.place = null;
+        it.markerAt = { id, x, y, z };
+        // Never reopen a searched body and duplicate its ordinary drops.
+        const body = ctx.entities.get(id);
+        if (body?.dead && body._claimedBy == null) {
+          ctx.touchEntity(body);
+          body.lootable = true;
+        }
+      } else {
+        // A standalone quest host may not have a combat/loot feature.
+        it.held = true;
+        it.location = null;
+      }
+    }
+    f.holds = [];
+  }
+
   ctx.on('kill', (ev) => {
     const e = ev?.entity;
     const meta = e?._quest;
@@ -1621,21 +1957,25 @@ export function install(ctx, opts = {}) {
     const inst = owner?.rpg?.quests?.active.find((i) => i.uid === meta.uid);
     if (!inst) return;
     const f = inst.foes[meta.foe];
-    if (!f) return;
+    if (!f || e._questDeadAt != null) return;
     ctx.dirty(owner);
-    f.kills += 1;
-    f.injured = true;
-    for (const k of f.holds) {
-      const it = inst.items[k];
-      if (it && it.holder === meta.foe) {
-        it.held = true;
-        it.handedOver = false;
-        it.location = null;
-        it.holder = null;
-      }
-    }
-    f.holds = [];
     e._questDeadAt = ctx.now();
+    // QuestResourceBehaviour raises injured before death, even for lethal first hits.
+    // The injured branch can give the foe the very item we must transfer below.
+    if (!f.injured) {
+      f.injured = true;
+      run(owner);
+    }
+    const n = Number(e.id.split(':').at(-1));
+    if (f.members) f.members = f.members.filter(i => i !== n);
+    if (f.provoked) f.provoked = f.provoked.filter(i => i !== n);
+    const wave = Math.floor(n / f.count);
+    if (f.waves && !f.members?.some(i => Math.floor(i / f.count) === wave)) delete f.waves[wave];
+    f.kills += 1;
+    if (e.dead && Array.isArray(e._loot)) {
+      f.lastBody = { id: e.id, location: e.location, x: e.x, y: e.y, z: e.z };
+    }
+    dropFoeItems(inst, meta.foe, f);
     run(owner);
   });
 
@@ -1786,10 +2126,22 @@ export function install(ctx, opts = {}) {
       const t = host.text(inst, it.usedMessage);
       if (t) ctx.notify(p, { kind: 'questMessage', uid: inst.uid, title: it.name, text: t });
     } else ctx.notify(p, { kind: 'questMessage', uid: inst.uid, title: it.name, text: `Nothing happens.` });
-    if (useItem(defOf(inst.name), inst, k) && it.useSay) host.message(inst, it.useSay);
+    useItem(defOf(inst.name), inst, k);
     noteQuestClues(inst, SPECIAL_QUESTS[inst.name]?.letters?.[k]);
     run(p);
   });
+
+  // DaggerfallInventoryWindow sends the quest click on a remote transfer.
+  // Currency is deposited directly, never carried as a quest token.
+  function collectItem(p, inst, k) {
+    const it = inst.items[k];
+    it.clicked = true;
+    it.location = null;
+    delete it.corpse;
+    if (it.gold) return hostFor(p).grant(inst, k, `pickup:${k}`, { carry: true }) ?? 0;
+    it.held = true;
+    return 0;
+  }
 
   ctx.onAction('quest.click', (p, args) => {
     if (typeof args.targetId !== 'string' || !ID_RE.test(args.targetId)) fail('Use what?');
@@ -1803,10 +2155,8 @@ export function install(ctx, opts = {}) {
     if (e._quest.item) {
       const it = inst.items[e._quest.item];
       if (!it) fail('There is nothing like that here.');
-      it.held = true;
-      it.clicked = true;
-      it.location = null;
-      ctx.notify(p, { kind: 'questMessage', uid: inst.uid, title: inst.title, text: `You take the ${it.name}.` });
+      collectItem(p, inst, e._quest.item);
+      if (!it.gold) ctx.notify(p, { kind: 'questMessage', uid: inst.uid, title: inst.title, text: `You take the ${it.name}.` });
     } else if (e._quest.person) {
       inst.people[e._quest.person].clicked = true;
     } else fail('Nothing happens.');
@@ -1844,6 +2194,22 @@ export function install(ctx, opts = {}) {
   // ---------------------------------------------------------------- services
 
   services.quests = {
+    // Called only after combat has validated reach, floor, ownership and claim.
+    claimLoot(p, e) {
+      const found = { gold: 0, items: [] };
+      if (!e.dead || e._claimedBy !== p.id || e._quest?.owner !== p.id) return found;
+      const inst = ensure(p).active.find(i => i.uid === e._quest.uid);
+      if (!inst) return found;
+      let changed = false;
+      for (const [k, it] of Object.entries(inst.items)) {
+        if (it.corpse !== e.id || it.held || it.handedOver || it.location !== e.location) continue;
+        found.gold += collectItem(p, inst, k);
+        if (!it.gold) found.items.push(it.name);
+        changed = true;
+      }
+      if (changed) { ctx.dirty(p); run(p); }
+      return found;
+    },
     get catalog() { return cat(); },
     report: () => catalogReport(cat()),
     analyse: (name) => {
@@ -1865,22 +2231,92 @@ export function install(ctx, opts = {}) {
      * (add dialog) and their links (dialog link), people muted for this player (mute npc) and people who speak for a
      * quest besides its giver (add … as questor). Names and texts are resolved for the player.
      */
+    // Resolve only the chosen reply, against the owner's current instance. Previewing a
+    // menu must never reveal linked subjects, consume random rolls or return hidden text.
+    answerTopic: (p, id, { rumor = false } = {}) => {
+      const topic = services.quests.talk(p).topics.find(t => t.id === id && !t.hidden);
+      if (!topic) return null;
+      const inst = ensure(p).active.find(i => i.uid === topic.uid);
+      const r = defOf(inst.name)?.resources.get(topic.key);
+      if (!r) return null;
+      const def = defOf(inst.name);
+      const message = rumor && def.messages.has(r.rumorMessage) ? r.rumorMessage : r.infoMessage;
+      if (message) {
+        const reply = hostFor(p).text({ ...inst }, message, { onName: (kind, key) => {
+          if (inst.hiddenTopics?.[key]) {
+            revealTopic(inst, kind, key);
+            ctx.dirty(p);
+          }
+        } });
+        if (reply) return reply;
+      }
+      const person = r.kind === 'person' ? inst.people[r.key] : null;
+      const pl = inst.places[person?.place ?? r.key];
+      if (pl?.location && !inst.hiddenTopics?.[person?.place]) {
+        const town = townName(pl.location) ?? pl.location.split('/').at(-1);
+        const site = placeLabel(pl, townName);
+        if (person) return `Look for ${person.name} at ${site} in ${town}.`;
+        return site === town ? site : `${site} in ${town}.`;
+      }
+      return 'I know nothing more about that.';
+    },
+    greeting: (p, entityId) => recentOutcomes(p).find(d => d.giverId === entityId)?.greeting,
+    // TalkManager expands a variant only once the speaker gives the
+    // answer. Opening a menu must never disclose dialog-linked names.
+    answerRumour: (p, uid, seed, id = MSG.DURING) => {
+      const inst = ensure(p).active.find(i => i.uid === uid);
+      if (!inst) {
+        const lines = recentOutcomes(p).find(d => d.uid === uid)?.rumour?.variants;
+        return lines?.length ? lines[seed % lines.length] : null;
+      }
+      if (id !== MSG.DURING && !inst.rumours?.some(r => r.id === id)) return null;
+      const lines = defOf(inst.name)?.messages.get(id)?.variants;
+      if (!lines?.length) return null;
+      return hostFor(p).text({ ...inst }, id, { variant: seed % lines.length, onName: (kind, key) => {
+        if (inst.hiddenTopics?.[key]) {
+          revealTopic(inst, kind, key);
+          ctx.dirty(p);
+        }
+      } });
+    },
     talk: (p) => {
       const out = { rumours: [], topics: [], links: [], muted: [], questors: [] };
       const nameOf = (inst, r) => {
         const x = r.kind === 'place' ? inst.places[r.key] : r.kind === 'person' ? inst.people[r.key] : inst.items[r.key];
-        return x?.name ?? x?.site ?? x?.building ?? r.key;
+        return x?.name ?? x?.site ?? (r.kind === 'place' && x ? placeLabel(x, townName) : r.key);
       };
       for (const inst of ensure(p).active) {
         const ref = (r) => ({ uid: inst.uid, kind: r.kind, key: r.key, name: nameOf(inst, r) });
-        for (const r of inst.rumours ?? []) out.rumours.push({ uid: inst.uid, id: r.id, text: r.text });
-        for (const r of inst.dialog ?? []) out.topics.push(ref(r));
+        const topics = new Map((inst.dialog ?? []).map(r => [r.key, r]));
+        const def = defOf(inst.name);
+        for (const r of inst.rumours ?? []) {
+          if (def?.messages.has(r.id)) out.rumours.push({ uid: inst.uid, id: r.id });
+          else if (r.text) out.rumours.push({ uid: inst.uid, id: r.id, text: r.text }); // older saves
+        }
+        if (def?.messages.has(MSG.DURING)) out.rumours.push({ uid: inst.uid, id: MSG.DURING, progress: true });
+        for (const r of def?.resources.values() ?? []) {
+          if ((r.infoMessage || r.rumorMessage) && !topics.has(r.key)) topics.set(r.key, r);
+        }
+        for (const r of topics.values()) {
+          if (def?.resources.get(r.key)?.kind !== r.kind) continue;
+          const person = r.kind === 'person' && inst.people[r.key];
+          const place = inst.places[person?.place ?? r.key];
+          const interior = place?.interior ?? person?.location;
+          out.topics.push({ ...ref(r), id: `quest:${inst.uid}:${r.key}`, hidden: !!inst.hiddenTopics?.[r.key],
+            sameBuilding: interior?.startsWith('interior:') && interior === locOf(p) });
+        }
         for (const l of inst.dialogLinks ?? []) out.links.push(l.map(ref));
         for (const [k, person] of Object.entries(inst.people)) {
-          const who = { uid: inst.uid, key: k, name: person.name, entityId: person.entityId ?? null, individual: person.individual ?? null };
+          if (person.hidden || person.destroyed || !(person.muted || person.addedQuestor)) continue;
+          const who = { uid: inst.uid, key: k, name: person.name,
+            entityId: person.questor && !person.moved ? person.entityId : entityId(p, inst, 'npc', k),
+            individual: person.location ? null : person.individual ?? null };
           if (person.muted) out.muted.push(who);
           if (person.addedQuestor) out.questors.push(who);
         }
+      }
+      for (const d of recentOutcomes(p)) {
+        if (d.rumour) out.rumours.push({ uid: d.uid, id: d.rumour.id, progress: true });
       }
       return out;
     },
@@ -1905,7 +2341,7 @@ export function install(ctx, opts = {}) {
       if (source === 'summoning' && Object.values(inst.places).some((place) => place.dungeon && !place.location)) {
         fail('This region has no suitable dungeon for the demand.');
       }
-      bindPlaces(inst);
+      bindPlaces(p, inst);
       inst.report = { source: entry.source, approximations: entry.analysis.approximations.slice(0, 12), ignored: entry.analysis.ignored.length };
       q.offer = { id: uid, name: entry.name, title: inst.title, text: hostFor(p).text(inst, MSG.OFFER) ?? '', giver: { id: giver.id, name: giver.name }, inst };
       ctx.notify(p, offerEvent(q.offer));
@@ -1919,7 +2355,7 @@ export function install(ctx, opts = {}) {
       if (q.active.some((i) => i.name === entry.name)) return { blocked: [`${entry.name} is already running`] };
       const seed = hash32(`${p.id}:${entry.name}:${q.seq}:${source}`);
       const uid = `${entry.name}-${(++q.seq).toString(36)}-${(seed % 46656).toString(36)}`;
-      const inst = createInstance(entry.def, { uid, seed, giver: null, host: hostFor(p), now: nowFor(p), source });
+      const inst = createInstance(entry.def, { uid, seed, giver: null, host: hostFor(p, factionId), now: nowFor(p), source });
       inst.title = entry.def.displayName || inst.title;
       inst.giver = factionId !== null ? { id: null, name: null, location: locOf(p), faction: factionId } : null;
       inst.acceptedAt = nowFor(p);

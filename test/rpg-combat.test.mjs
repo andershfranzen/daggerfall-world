@@ -12,7 +12,7 @@ import { install as character } from '../server/rpg/character.js';
 import { install as inventory } from '../server/rpg/inventory.js';
 import * as combat from '../server/rpg/combat.js';
 import { MONSTERS, MONSTER_BY_ID, ENCOUNTER_TABLES, chooseEncounter, LOOT_TABLES } from '../server/rpg/combat/monsters.js';
-import { successfulHit, weaponOf, swingSeconds, armorToHit } from '../server/rpg/combat/formulas.js';
+import { hitOutcome, monsterAttack, successfulHit, weaponOf, swingSeconds, armorToHit } from '../server/rpg/combat/formulas.js';
 import { createGameServer } from '../server/game.js';
 
 function seeded(seed) {
@@ -31,7 +31,7 @@ const IMP = 1;
 const ORC = 7;
 
 /** Real runtime + character + inventory + combat, manual clock, in-process clients. */
-function world({ seed = 1, combatOptions = {}, services = {} } = {}) {
+function world({ seed = 1, combatOptions = {}, services = {}, save = () => {} } = {}) {
   let clock = 1000;
   const players = new Map();
   const inbox = new Map(); // id -> messages
@@ -50,7 +50,7 @@ function world({ seed = 1, combatOptions = {}, services = {} } = {}) {
         },
       },
     ],
-    save: () => {},
+    save,
     send: (p, msg) => inbox.get(p.id)?.push(JSON.parse(JSON.stringify(msg))),
     now: () => clock,
     services,
@@ -352,6 +352,34 @@ test('material resistance: iron cannot hurt an imp; magic damage via damageEntit
   assert.equal(imp.hp, imp.maxHp - 3);
   assert.equal(w.S.damageEntity(a, imp.id, 1e9).killed, true);
   assert.equal(w.emitted.length, 1);
+});
+
+test('a failed save rolls back a corpse claim and revive, including monster pursuit', () => {
+  let failing = true;
+  const w = world({ seed: 11, save() { if (failing) throw Error('disk full'); } });
+  const a = w.join(1, 'Ann');
+  const b = w.join(2, 'Ben', 1, 0);
+  const orc = w.handle.spawnMonster(DEFAULT_LOCATION, ORC, 0, -2);
+  w.S.damageEntity(a, orc.id, 1000);
+  const gold = a.rpg.gold;
+  assert.match(w.act(a, 'combat.loot', { targetId: orc.id }).error, /could not save/);
+  assert.equal(a.rpg.gold, gold);
+  assert.equal(orc.lootable, true);
+  assert.equal(w.events(1, 'loot').length, 0);
+  failing = false;
+  assert.equal(w.act(a, 'combat.loot', { targetId: orc.id }).ok, true);
+  a.rpg.character.health = 0;
+  w.ctx.emit('playerDowned', { player: a, source: null });
+  const foe = w.handle.spawnMonster(DEFAULT_LOCATION, ORC, 3, 0);
+  foe._targetId = a.id;
+  failing = true;
+  assert.match(w.act(b, 'combat.revive', { targetId: a.id }).error, /could not save/);
+  assert.equal(a.rpg.defeated, true);
+  assert.equal(a.rpg.character.health, 0);
+  assert.equal(foe._targetId, a.id);
+  failing = false;
+  assert.equal(w.act(b, 'combat.revive', { targetId: a.id }).ok, true);
+  assert.equal(foe._targetId, null);
 });
 
 test('loot is a single server-side claim, limited to fighters until it opens, granted via inventory', () => {
@@ -794,4 +822,107 @@ test('post-revive grace de-aggros monsters and shields freshly revived players u
   const hpBeforeHit = a.rpg.character.health;
   assert.ok(w.S.hurtPlayerBy(a, 2, rat) > 0);
   assert.equal(a.rpg.character.health, hpBeforeHit - 2);
+});
+
+test('feedback: only a decisive shield bonus blocks, retaining hit clamps and the same two dice', () => {
+  const attacker = { agility: 50, luck: 50, criticalStrike: 0, dodging: 0, handToHand: 0 };
+  const target = { ...attacker, armor: [80, 80], shield: [20, 0] };
+  const check = (d100, part = 0, bonus = 0) => {
+    const dice = [0.99, (d100 - 0.5) / 100];
+    const result = hitOutcome(attacker, target, bonus, part, () => {
+      assert.ok(dice.length, 'no extra roll for feedback');
+      return dice.shift();
+    });
+    assert.equal(dice.length, 0);
+    return result;
+  };
+  assert.equal(check(30), 'hit');
+  assert.equal(check(31), 'block');
+  assert.equal(check(50), 'block');
+  assert.equal(check(51), 'miss');
+  assert.equal(check(31, 1), 'miss', 'uncovered body part');
+  assert.equal(check(98, 0, 60), 'miss', '97% cap also applies without shield');
+  assert.equal(check(3, 0, -80), 'hit', '3% floor');
+  const dice = [0, 0, .99, .42, 0, .99, .2, 0];
+  const multi = monsterAttack({ monster: { attacks: [[1, 2], [1, 2]] }, monsterView: attacker, playerView: target,
+    reflexes: 2, random: () => dice.shift() });
+  assert.equal(multi.damage, 1);
+  assert.equal(multi.blocked, false, 'a successful second claw takes priority');
+  assert.equal(dice.length, 0);
+});
+
+test('feedback: only an armed miss against a classic parrying enemy is marked parry', () => {
+  const w = world({ combatOptions: { random: () => .999 } });
+  const a = w.join(1, 'Ann');
+  const blade = w.S.giveItem(a, 'steel-longsword', 1);
+  assert.ok(w.act(a, 'inventory.equip', { itemId: blade.id }).ok);
+  assert.ok(w.act(a, 'combat.ready', { ready: true }).ok);
+  const attack = (id) => {
+    const foe = w.handle.spawnMonster(DEFAULT_LOCATION, id, 0, -1.5);
+    assert.ok(w.act(a, 'combat.attack', { targetId: foe.id }).ok);
+    w.advance(2000);
+    assert.equal(foe.hp, foe.maxHp);
+    return w.events(a.id, 'miss').at(-1);
+  };
+  assert.equal(attack(ORC).defense, 'parry');
+  assert.equal(attack(RAT).defense, undefined);
+  assert.ok(w.act(a, 'inventory.unequip', { slot: 'rightHand' }).ok);
+  assert.equal(attack(ORC).defense, undefined);
+  assert.equal(w.events(a.id, 'miss').length, 3);
+});
+
+test('feedback: PvP shield coverage and spell damage are reported once to the right players', () => {
+  const dice = [];
+  const w = world({ combatOptions: { random: () => dice.shift() ?? .99 },
+    services: { pvp: { canPlayerHarmPlayer: () => ({ allowed: true, mode: 'duel' }) } } });
+  const a = w.join(1, 'Ann'), b = w.join(2, 'Ben', 0, -1.5);
+  w.join(3, 'Cat', 2, 0);
+  b.yaw = Math.PI;
+  const shield = w.S.giveItem(b, 'tower-shield', 1);
+  const blade = w.S.giveItem(a, 'steel-longsword', 1);
+  assert.ok(w.act(a, 'inventory.equip', { itemId: blade.id }).ok);
+  assert.ok(w.act(b, 'inventory.equip', { itemId: shield.id }).ok);
+  assert.ok(w.act(a, 'combat.ready', { ready: true }).ok);
+  w.S.skillValue = () => 30;
+  w.S.characterAttackModifiers = () => ({});
+  for (const player of [a, b]) Object.assign(player.rpg.character.attributes, { Agility: 50, Luck: 50 });
+  b.rpg.character.skills.Dodging = 0;
+  dice.push(.30, .99, .69); // left arm, no critical, roll 70 against 60 (80 without the tower shield)
+  assert.ok(w.act(a, 'combat.attack', { targetId: 'player:2' }).ok);
+  assert.equal(w.events(1, 'miss').at(-1)?.defense, 'block');
+  assert.equal(w.events(2, 'miss').at(-1)?.targetPlayerId, b.id);
+  assert.equal(w.events(2, 'hurt').length, 0);
+  w.S.absorbDamage = (_p, amount) => Math.max(0, amount - 3);
+  assert.equal(w.S.hurtPlayerBy(b, 7, a, 'spell'), 4);
+  assert.equal(w.S.hurtPlayerBy(b, 2, a, 'spell'), 0);
+  assert.deepEqual(w.events(1, 'hit').map((e) => [e.entityId, e.damage, e.hp]), [['player:2', 4, undefined]]);
+  assert.deepEqual(w.events(2, 'hurt').map((e) => e.damage), [4]);
+  assert.deepEqual(w.events(1, 'absorbed'), [{ kind: 'absorbed', entityId: 'player:2' }]);
+  assert.deepEqual(w.events(2, 'absorbed'), [{ kind: 'absorbed' }]);
+  assert.equal(w.events(3).filter((e) => ['hit', 'hurt', 'absorbed'].includes(e.kind)).length, 0);
+});
+
+test('feedback: an equipped shield can stop an Orc strike without reporting health damage or a magical absorption', () => {
+  let roll = .2;
+  const w = world({ combatOptions: { random: () => roll } });
+  w.S.effectiveAttribute = () => 50;
+  const a = w.join(1, 'Ann');
+  const tower = w.S.giveItem(a, 'tower-shield', 1);
+  assert.ok(w.act(a, 'inventory.equip', { itemId: tower.id }).ok);
+  const foe = w.handle.spawnMonster(DEFAULT_LOCATION, ORC, 0, -2, { yaw: Math.PI });
+  w.S.provokeEnemy(foe, a);
+  const hp = a.rpg.character.health;
+  roll = .76;
+  w.tick(2);
+  const strikes = w.events(a.id, 'monsterAttack');
+  assert.equal(strikes.length, 2, 'the Orc has two impact frames in one attack');
+  const first = strikes[0];
+  assert.equal(first.defense, 'block');
+  assert.equal(first.damage, 0);
+  assert.equal(first.absorbed, undefined);
+  assert.equal(a.rpg.character.health, hp);
+  assert.equal(w.events(a.id, 'hurt').length, 0);
+  assert.ok(w.act(a, 'inventory.unequip', { slot: 'leftHand' }).ok);
+  w.tick(5);
+  assert.ok(w.events(a.id, 'monsterAttack').some((e) => e.hit && e.damage > 0 && !e.defense));
 });

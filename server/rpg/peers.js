@@ -132,6 +132,8 @@ export function createPeerView({ players, locationOf, overland, range = VIEW_RAN
     range,
     /** Force the next call to rebuild (tests; a teleport inside one tick). */
     invalidate() {
+      index = null;
+      if (!players.size) shown.clear();
       builtAt = -Infinity;
     },
     stats: () => ({ ...counters, indexed: index?.byId.size ?? 0, viewers: shown.size }),

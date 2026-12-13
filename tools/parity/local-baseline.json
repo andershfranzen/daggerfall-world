@@ -1,0 +1,260 @@
+{
+  "movement.ground-speed.skills-0-vs-100": {
+    "scenario": "cb70f17b7fb8ee42bd9eb3a49517a2d8ef893c19ceb7507b5d198c180298146d",
+    "values": {
+      "walkSpeed": 4,
+      "walkMps": 4,
+      "runRunning0Mps": 5.4,
+      "runRunning100Mps": 7.4,
+      "crouchMps": 2,
+      "slowWalkMps": 2,
+      "swimSwimming0Mps": 1,
+      "swimSwimming100Mps": 3,
+      "encumbrance0ClampedTo": 0.1,
+      "walkAtEncumbrance0Mps": 0.4
+    }
+  },
+  "movement.breath.endurance-boundaries": {
+    "scenario": "70b69c4c09ddd57851f74ed696af620b3ee3609530c2016cc3290e0cedb453fc",
+    "values": {
+      "endurance0": 10,
+      "endurance50": 22,
+      "endurance99": 34,
+      "endurance100": 35,
+      "endurance100Scale2": 70,
+      "endurance100Scale3": 70
+    }
+  },
+  "movement.standing-jump.jumping-0-vs-100": {
+    "scenario": "a1ca585e0ba200a14cfbcb0282329deeb8d80fd8e70a9cbc4e37e7a0f3eebba1",
+    "values": {
+      "jumping0PeakM": 0.84,
+      "jumping0AirTicks": 16,
+      "jumping0LandDamage": 0,
+      "jumping0Events": "jump,land",
+      "jumping0FinalMode": "ground",
+      "jumping100PeakM": 1.52,
+      "jumping100AirTicks": 21,
+      "jumping100LandDamage": 0
+    }
+  },
+  "character.derived-maxima.knight-vs-mage": {
+    "scenario": "b82afbd3eff7c7c1243a2be3bfd68dd2aed855f67dc52829df3f595c2d3b965c",
+    "values": {
+      "knightHitPointsPerLevel": 20,
+      "knightSpellPointMultiplier": 0.5,
+      "knightMaxFatigue": 115,
+      "knightMaxMagicka": 35,
+      "mageHitPointsPerLevel": 6,
+      "mageSpellPointMultiplier": 2,
+      "mageMaxFatigue": 115,
+      "mageMaxMagicka": 140
+    }
+  },
+  "character.level-and-hp-gain.boundaries": {
+    "scenario": "32fa5dd7bf164b7d4e5230bbb3083cda2f82dd2adc6928ac447de82081c632cb",
+    "values": {
+      "levelDelta0": 1,
+      "levelDelta1": 1,
+      "levelDelta2": 2,
+      "levelDelta17": 3,
+      "levelDelta32": 4,
+      "warriorHitPointsPerLevel": 22,
+      "hpGainEnd10Low": 7,
+      "hpGainEnd50Low": 11,
+      "hpGainEnd50High": 22,
+      "hpGainEnd100High": 27,
+      "usesLongBlade20Mult1Level1": 17,
+      "usesLongBlade50Mult1Level10": 60,
+      "effectiveUses100VeryHigh": 125,
+      "effectiveUses100Average": 100,
+      "effectiveUses100VeryLow": 75
+    }
+  },
+  "time.calendar.rollover-boundaries": {
+    "scenario": "81a9b055c8ef48cec9ce5c91b62234f9fd660a3683dd7407b7a98d25f6f9450d",
+    "values": {
+      "minute0": "Sundas, 1st of Morning Star, 3E404 00:00",
+      "minute0Weekday": 0,
+      "minute1439": "Sundas, 1st of Morning Star, 3E404 23:59",
+      "minute1440": "Morndas, 2nd of Morning Star, 3E404 00:00",
+      "minute518399": "Morndas, 30th of Evening Star, 3E404 23:59",
+      "minute518400": "Sundas, 1st of Morning Star, 3E405 00:00",
+      "gameStartMinutes": 523530,
+      "gameStart": "Middas, 4th of Morning Star, 3E405 13:30",
+      "gameStartSeason": "Winter",
+      "gameStartIsNight": false
+    }
+  },
+  "time.world-clock-and-rest-recovery": {
+    "scenario": "f15275f6953a8fdc8af91dc7fc74a41532955292ce263ac3f492e2fec9a99576",
+    "values": {
+      "clockAtEpoch": 523530,
+      "clockAt59s": 523541,
+      "clockAt60s": 523542,
+      "clockAt1h": 524250,
+      "clockBeforeEpoch": 523530,
+      "restHealthPerHour": 4,
+      "restFatiguePerHour": 13,
+      "restMagickaPerHour": 10,
+      "rapidHealthPerHour": 7,
+      "weakHealthPerHour": 1,
+      "weakFatiguePerHour": 1,
+      "weakMagickaPerHour": 0
+    }
+  },
+  "economy.trade-price.quality-and-skill-extremes": {
+    "scenario": "831cfc6efc22deb676b4e28e088e9f02134cb9c00f2bb4edef11fc2067c9c346",
+    "values": {
+      "costQ1": 182,
+      "costQ10": 200,
+      "costQ20": 220,
+      "buyQ10Merc0Pers50": 140,
+      "buyQ10Merc100Pers100": 75,
+      "buyQ20Merc0Pers0": 220,
+      "buyQ1Merc100Pers100": 46,
+      "sellQ10Merc0Pers50": 74,
+      "sellQ10Merc100Pers100": 134,
+      "buyValue1Q10": 1,
+      "buyValue100Qty5Q10": 562
+    }
+  },
+  "economy.regional-holiday-discount": {
+    "scenario": "739c549a802fdd8b2df3be5eb8c427f1fbadb2a44d972f455f305f7efa991168",
+    "values": {
+      "saturalia200": 100,
+      "saturalia3": 1,
+      "saturalia1": 1,
+      "saturalia0": 0,
+      "bladesWeapons200": 100,
+      "bladesBooks200": 200,
+      "unknownHoliday200": 200,
+      "saturaliaGuildShop200": 200,
+      "saturaliaRule": "half"
+    }
+  },
+  "magic.classic-casting-cost.skill-and-range": {
+    "scenario": "dd737da8c57737fefa9269aa5f9fe89621246f4149a9d08e7aa73ce23ec1b3f1",
+    "values": {
+      "skill0Caster": 188,
+      "skill50Caster": 102,
+      "skill100Caster": 17,
+      "skill110Caster": 5,
+      "itemMakerDefaultCaster": 102,
+      "skill50Range2": 153,
+      "skill50Range4": 255,
+      "emptyRecord": 5
+    }
+  },
+  "magic.saving-throw.fixed-rolls": {
+    "scenario": "ea33f39ce3d0d07d8488e3ba3f97e58a059fd26c1d074bf5987919904f7c798f",
+    "values": {
+      "magicResistWill0": 0,
+      "magicResistWill55": 5,
+      "magicResistWill100": 10,
+      "will50NoTolRoll1": 0,
+      "will50NoTolRoll100": 100,
+      "will100NoTolRoll1": 0,
+      "will0CriticalRoll1": 80,
+      "will50ResistantRoll1": 0,
+      "immuneFlag": 0
+    }
+  },
+  "combat.player-attack.fixed-rolls": {
+    "scenario": "41494122deaf889a81e6d3fe01058e67535b92a6ef5000e1416a154558a2e62a",
+    "values": {
+      "ironLowRollHit": true,
+      "ironLowRollDamage": 1,
+      "ironHighRollHit": false,
+      "ironHighRollDamage": 0,
+      "daedricMaterialMod": 6,
+      "daedricHighRollHit": false,
+      "daedricHighRollDamage": 0,
+      "ironVsMinMetal2Ineffective": true,
+      "ironVsMinMetal2Damage": 0,
+      "fistsLowRollHit": true,
+      "fistsLowRollDamage": 6,
+      "swingSecondsSpeed1": 1.745,
+      "swingSecondsSpeed50": 0.995,
+      "swingSecondsSpeed100": 0.23,
+      "swingSecondsSpeed50Bow": 1.492,
+      "damageModStr0": -10,
+      "damageModStr50": 0,
+      "damageModStr100": 10,
+      "handToHand50Min": 6,
+      "handToHand50Max": 11,
+      "armorToHitUnarmouredHead": 100,
+      "armorToHitChestRating10": 50
+    }
+  },
+  "persistence.inventory-normalize.corrupt-save": {
+    "scenario": "89fd2796abe523b77aeeb761ecf9c7cc8ec866422da9d9f79f360ef3bf7b18d5",
+    "values": {
+      "itemsKept": 4,
+      "maxItems": 200,
+      "swordQuantity": 1,
+      "swordConditionEqualsMax": true,
+      "swordEquippedSlot": "rightHand",
+      "arrowsQuantity": 9999,
+      "negativeArrowsQuantity": 1,
+      "daggerKept": true,
+      "daggerIdReplaced": true,
+      "equippedRightHand": "sword-a",
+      "equippedHead": "none",
+      "equippedLeftHand": "none",
+      "goldAfter": 50
+    }
+  },
+  "persistence.item-stacks.limits": {
+    "scenario": "f5808d7bca2bd7e52a350f5a6b40b191b995fc03da9b3cdb85e381bef9a766ca",
+    "values": {
+      "maxStack": 9999,
+      "mergeToCapQuantity": 9999,
+      "mergeKeepsTargetId": true,
+      "canMergeOverCap": false,
+      "partialRemainingQty": 6,
+      "partialSplitQty": 4,
+      "partialRemainingKeepsId": true,
+      "partialSplitNewId": true,
+      "fullSplitRemainingIsNull": true,
+      "fullSplitKeepsId": true,
+      "splitZeroThrows": true,
+      "splitZeroMessage": "Invalid split quantity 0 for stack of 10.",
+      "singleItemFullSplitThrows": false
+    }
+  },
+  "travel.fast-travel-quote.transport-terrain-lodging": {
+    "scenario": "569ee9d6dbb38de016e541c0c7ee6c22846b034b6f0c1af897176a8d87a98827",
+    "values": {
+      "footRecklessCampMinutes": 3025,
+      "footRecklessCampDays": 3,
+      "footRecklessCampGold": 0,
+      "footCautiousInnMinutes": 5200,
+      "footCautiousInnDays": 4,
+      "footCautiousInnGold": 20,
+      "horseMinutes": 1500,
+      "cartMinutes": 2250,
+      "oceanShipInnMinutes": 1275,
+      "oceanShipInnPassageGold": 75,
+      "oceanShipInnInnGold": 5,
+      "oceanNoShipMinutes": 7450,
+      "oceanPixels": 50,
+      "desertMinutes": 3150,
+      "samePixelMinutes": 0,
+      "samePixelDays": 0,
+      "samePixelSteps": 0,
+      "onePixelMinutes": 60,
+      "onePixelDays": 1,
+      "diagonalSteps": 40,
+      "diagonalMinutes": 2420,
+      "defaultSpeed": "reckless",
+      "defaultLodging": "camp"
+    }
+  },
+  "magic.fire.full-resistance-rate": {
+    "scenario": "1b8672c556afec14045fda33b2f2e2379e7e0d153786a1c6ad9df7b4cb2dee63",
+    "values": {
+      "fullResistance": 0.35
+    }
+  }
+}

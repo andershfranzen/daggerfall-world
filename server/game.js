@@ -18,10 +18,10 @@ import {
 } from './db.js';
 import { openSqliteChatLog, createChatLogService } from './chat-log.js';
 import { createHiscoresService, isHiscoresPath, projectCharacter, TOTAL_CLASSIC_PLACES } from './hiscores/index.js';
-import { createSceneSpatialIndex } from './scale/spatial-grid.js';
 import { createSiteHandler } from './static.js';
 import { handlePublicWorldMap, handlePublicWorldPois, publicWorldMap, PUBLIC_MAP_PATH, PUBLIC_MAP_POIS_PATH } from './public-world-map.js';
 import { createLocalAssets } from './local-assets.js';
+import { createGeometryPool } from './rpg/collision/geometry-pool.js';
 import { createRpgRuntime, DEFAULT_LOCATION } from './rpg/runtime.js';
 import { handleWildernessScene, WILDERNESS_SCENE_PATH } from './rpg/wilderness/http.js';
 import { createLocalWodPack } from './rpg/wilderness/local-pack.js';
@@ -297,8 +297,10 @@ export function createGameServer(options = {}) {
       accounts,
       trustProxy: !!accounts?.config?.trustProxy,
     }));
-  const spatialIndex = createSceneSpatialIndex({ viewRadius: cfg.aoiRadius, maxVisiblePeers: cfg.maxVisiblePeers });
 
+  // Custom feature sets may supply their own replacement data or model providers.
+  const geometry = cfg.arena2Dir && !cfg.features && cfg.geometryWorkers !== 0
+    ? createGeometryPool(cfg.arena2Dir, cfg.wodPath, cfg.geometryWorkers) : null;
   const runtime = createRpgRuntime({
     players,
     features: cfg.features ?? PRODUCTION_FEATURES,
@@ -311,9 +313,19 @@ export function createGameServer(options = {}) {
     },
     worldStore: { load: (prefix) => store.loadWorld(prefix) },
     send: (p, msg) => send(p.ws, msg),
+    sendSnapshot: (p, data) => {
+      // Only replaceable snapshots may wait. Returning false preserves the
+      // previous patch base until this socket can accept its next update.
+      if (!p.ws || p.ws.readyState !== p.ws.OPEN || p.ws.bufferedAmount > cfg.wsBackpressureBytes) return false;
+      p.ws.send(data);
+    },
     dataPath: cfg.arena2Dir,
     defaultLocation: cfg.defaultLocation,
     config: Object.freeze({
+      periodicSnapshots: true,
+      aoiThreshold: cfg.aoiThreshold,
+      aoiRadius: cfg.aoiRadius,
+      maxVisiblePeers: cfg.maxVisiblePeers,
       tickHz: cfg.tickHz,
       maxSpeed: cfg.maxSpeed,
       worldHalfExtent: cfg.worldHalfExtent,
@@ -322,6 +334,7 @@ export function createGameServer(options = {}) {
     }),
     services: {
       wodAssets,
+      geometry,
       store,
       ...(typeof store.runDurable === 'function' ? { runDurable: (...args) => store.runDurable(...args) } : {}),
       // Moderation hook for chat features (party/regional/global). Guests are never muted here.
@@ -343,8 +356,7 @@ export function createGameServer(options = {}) {
     if (p && p.conn?.arrival === true) {
       p.arriving = true;
       p.dirty = true;
-      broadcastState(true);
-      runtime.sync();
+      services.peerView?.invalidate?.();
     }
     if (!p || p.accountId == null || typeof store.markCharacterDraftComplete !== 'function') return;
     const chosen = cleanName(p.rpg?.character?.name ?? p.name, cfg.maxNameLength);
@@ -1363,18 +1375,21 @@ export function createGameServer(options = {}) {
   // Clients that join with `delta: true` (client/lib/net.js) get the same roster as `stateDelta` frames:
   // `players` holds new entries in full and, for known ids, only the fields that changed; `gone` lists ids
   // that left (an id in both `gone` and `players` is replaced, e.g. when a field disappears). A full `state`
-  // still starts every new socket and location, and is resent on `force` and on the idle heartbeat.
-  function broadcastState(force = false) {
-    const groups = new Map();
-    // Grouped by presence scene: crews sharing one classic ship deck are separate scenes (server/rpg/sailing.js).
-    const sceneOf = runtime.sceneOf ?? runtime.locationOf;
-    for (const p of players.values()) {
-      const scene = sceneOf(p);
-      if (!groups.has(scene)) groups.set(scene, []);
-      groups.get(scene).push(p);
-    }
+  // starts every new socket and location. Other viewers see arrivals and departures
+  // together on the next regular snapshot, even during a mass reconnect.
+  function sendBaseline(p) {
+    services.peerView?.invalidate?.();
+    lastState.delete(p);
+    const frame = runtime.createFrame();
+    broadcastState(frame, p);
+    runtime.sync([p], { frame });
+  }
+
+  function broadcastState(frame, only = null) {
     const now = performance.now();
-    const view = services.peerView;
+    const arrivals = new Map();
+    const compactPatches = new Map();
+    const movementPatches = new Map(); // shared across overlapping rosters in this frame
     const pub = new Map(); // each player's public entry, built once per broadcast
     const publicOf = (q) => {
       let o = pub.get(q);
@@ -1382,44 +1397,49 @@ export function createGameServer(options = {}) {
       return o;
     };
     for (const q of lastState.keys()) if (players.get(q.id) !== q) lastState.delete(q);
-    for (const [scene, group] of groups) {
-      const loc = runtime.locationOf(group[0]);
-      // A player still on their loading screen (`arriving`) sees themselves, but nobody else sees them yet.
-      const visibleGroup = group.filter((q) => !q.arriving);
-      const useAoi = cfg.aoiThreshold > 0 && visibleGroup.length > cfg.aoiThreshold;
-      if (useAoi) {
-        const activeIds = new Set();
-        for (const q of visibleGroup) {
-          activeIds.add(q.id);
-          spatialIndex.upsert(scene, q);
-        }
-        const grid = spatialIndex.gridOf(scene);
-        if (grid && grid.size > activeIds.size) {
-          for (const id of [...grid.ids()]) if (!activeIds.has(id)) spatialIndex.remove(id);
-        }
-      }
-      const local = useAoi ? null : visibleGroup.map(publicOf);
+    for (const { all, visible } of frame.scenes.values()) {
+      if (only && !all.includes(only)) continue;
+      const loc = runtime.locationOf(all[0]);
+      let local = null;
       let shared = null;
-      for (const p of group) {
-        const across = view ? view.across(p) : [];
+      let sharedRoster = null;
+      const classicDeltas = new Map();
+      const compactDeltas = new Map();
+      for (const p of only ? [only] : all) {
+        const { nearby, across, culled } = frame.view(p);
         let mine;
-        if (useAoi) {
-          // Party members and the trade partner stay visible past the crowd cap and the radius.
-          const priorityIds = [...(services.partyOf?.(p)?.memberIds ?? []), services.tradePartnerOf?.(p) ?? p.id];
-          const nearby = spatialIndex.query(scene, p, { priorityIds });
-          mine = [publicOf(p), ...nearby.map(publicOf)];
+        if (culled) {
+          mine = [publicOf(p)];
+          for (const q of nearby) mine.push(publicOf(q));
         } else {
+          local ??= visible.map(publicOf);
           mine = p.arriving ? local.concat(publicOf(p)) : local;
         }
         const list = across.length
           ? mine.concat(across.map(({ player, x, z }) => ({ ...publicOf(player), x: r3(x), z: r3(z), across: true })))
           : mine;
-        const full = () => (!useAoi && list === local ? (shared ??= stateData(loc, local)) : stateData(loc, list));
+        const full = () => (list === local ? (shared ??= stateData(loc, local)) : stateData(loc, list));
         const prev = lastState.get(p);
         if (p.delta) {
           // The same socket still shows this location: send what changed, if anything.
-          const known = !force && prev?.ws === p.ws && prev.location === loc;
-          let data = known ? deltaData(loc, prev.sent, list) : null;
+          const known = prev?.ws === p.ws && prev.location === loc;
+          let data = null;
+          // The same lookup handles removals and becomes the delivered base
+          // only once the socket actually accepts the frame.
+          let roster = list === local ? sharedRoster : null;
+          if (!roster) {
+            roster = new Map();
+            for (const o of list) roster.set(o.id, o);
+            if (list === local) sharedRoster = roster;
+          }
+          if (known) {
+            const deltas = p.compact ? compactDeltas : classicDeltas;
+            if (list === local && deltas.has(prev.sent)) data = deltas.get(prev.sent);
+            else {
+              data = deltaData(loc, prev.sent, list, roster, p.compact ? compactPatches : movementPatches, arrivals, p.compact);
+              if (list === local) deltas.set(prev.sent, data);
+            }
+          }
           if (!data) {
             if (known && now - prev.at < cfg.stateHeartbeatMs) continue;
             data = full();
@@ -1430,13 +1450,13 @@ export function createGameServer(options = {}) {
               continue;
             }
             if (p.ws.bufferedAmount > cfg.wsBackpressureBytes) continue;
-            lastState.set(p, { ws: p.ws, location: loc, sent: new Map(list.map((o) => [o.id, o])), at: now });
+            lastState.set(p, { ws: p.ws, location: loc, sent: roster, at: now });
             p.ws.send(data);
           }
           continue;
         }
         const data = full();
-        if (!force && prev && prev.data === data && now - prev.at < cfg.stateHeartbeatMs) continue;
+        if (prev && prev.data === data && now - prev.at < cfg.stateHeartbeatMs) continue;
         if (p.ws.readyState === p.ws.OPEN) {
           if (p.ws.bufferedAmount > cfg.wsMaxBufferedBytes) {
             fatal(p.ws, CLOSE.RATE_LIMIT, 'connection too slow');
@@ -1453,30 +1473,44 @@ export function createGameServer(options = {}) {
   const stateData = (location, players) => JSON.stringify({ type: 'state', location, players });
 
   /** `stateDelta` from the entries last sent to a viewer to `list`, or null when nothing changed. */
-  function deltaData(location, sent, list) {
+  function deltaData(location, sent, list, roster, patches, arrivals, compact) {
     const changed = [];
     const gone = [];
-    const ids = new Set();
     for (const o of list) {
-      ids.add(o.id);
       const old = sent.get(o.id);
       if (old === o) continue;
       if (!old) {
-        changed.push(o);
+        let json = arrivals.get(o);
+        if (!json) arrivals.set(o, json = JSON.stringify(o));
+        changed.push(json);
         continue;
       }
-      if (Object.keys(old).some((k) => !(k in o))) {
-        gone.push(o.id); // a field disappeared: replace the whole entry
-        changed.push(o);
-        continue;
+      // Viewers can miss different frames under backpressure. Reuse a patch
+      // only when both the current object and the actual previous object match.
+      let patch = patches.get(o);
+      if (patch?.old !== old) {
+        const replace = Object.keys(old).some(k => !(k in o));
+        let data = replace ? o : null;
+        if (!replace) {
+          let motionOnly = compact;
+          for (const k in o) if (o[k] !== old[k]) {
+            if (k !== 'x' && k !== 'z' && k !== 'yaw') motionOnly = false;
+            (data ??= { id: o.id })[k] = o[k];
+          }
+          if (motionOnly && data && 'x' in data && 'z' in data) data = [o.id, o.x, o.z, o.yaw];
+        }
+        patch = { old, replace, data: data && JSON.stringify(data) };
+        patches.set(o, patch);
       }
-      let d = null;
-      for (const k in o) if (o[k] !== old[k]) (d ??= { id: o.id })[k] = o[k];
-      if (d) changed.push(d);
+      if (patch.replace) gone.push(o.id);
+      if (patch.data) changed.push(patch.data);
     }
-    for (const id of sent.keys()) if (!ids.has(id)) gone.push(id);
+    for (const id of sent.keys()) if (!roster.has(id)) gone.push(id);
     if (!changed.length && !gone.length) return null;
-    return JSON.stringify(gone.length ? { type: 'stateDelta', location, players: changed, gone } : { type: 'stateDelta', location, players: changed });
+    // Movement patches recur across overlapping rosters. Encode each once.
+    const removed = gone.length ? ',"gone":' + JSON.stringify(gone) : '';
+    return '{"type":"stateDelta","location":' + JSON.stringify(location) +
+      ',"players":[' + changed.join(',') + ']' + removed + '}';
   }
 
   function saveNow(list) {
@@ -1569,8 +1603,9 @@ export function createGameServer(options = {}) {
     }
     runtime.tick(dt, now);
     if (++tickCount % cfg.snapshotEveryTicks === 0 && players.size) {
-      broadcastState();
-      runtime.sync();
+      const frame = runtime.createFrame();
+      broadcastState(frame);
+      runtime.sync(undefined, { frame });
     }
   }
 
@@ -1716,10 +1751,8 @@ export function createGameServer(options = {}) {
         }
       }
     }
-    if (!closing) {
-      broadcastState(true);
-      runtime.sync();
-    }
+    lastState.delete(p);
+    services.peerView?.invalidate?.();
   }
 
   async function loadCharacter(ws, fn) {
@@ -1752,6 +1785,7 @@ export function createGameServer(options = {}) {
       conn.delta = msg.delta === true;
       // `patch: true`: the client also merges `peerDelta` and `entityDelta.patch` (client/gameplay/api.js mergeRpg).
       conn.patch = msg.patch === true;
+      conn.compact = conn.delta && conn.patch && msg.compact === 1;
       if (conn.account) await joinAccount(conn, msg);
       else await joinGuest(conn, msg);
     } finally {
@@ -1763,8 +1797,8 @@ export function createGameServer(options = {}) {
     const p = conn.player;
     if (!p.arriving || isUncreated(p)) return;
     p.arriving = false;
-    broadcastState(true);
-    runtime.sync();
+    lastState.delete(p); // acknowledge the transition even if the visible roster is unchanged
+    services.peerView?.invalidate?.();
   }
 
   async function joinGuest(conn, msg) {
@@ -1892,6 +1926,8 @@ export function createGameServer(options = {}) {
           console.error('[game] leave failed during switch:', err);
         }
         players.delete(live.id);
+        lastState.delete(live);
+        services.peerView?.invalidate?.();
         const oldConn = live.conn;
         if (oldConn) {
           oldConn.replaced = true;
@@ -1907,16 +1943,8 @@ export function createGameServer(options = {}) {
               if (q === live) orphans.set(live.id, live);
               else q.dirty = true;
             }
-            if (!closing) {
-              broadcastState(true);
-              runtime.sync();
-            }
             return sendError(ws, 'Could not finalize saving your previous character; switch cancelled.', { code: 'SWITCH_SAVE_FAILED' });
           }
-        }
-        if (!closing) {
-          broadcastState(true);
-          runtime.sync();
         }
       }
 
@@ -1979,6 +2007,7 @@ export function createGameServer(options = {}) {
         }
         players.delete(cur.id);
         lastState.delete(cur);
+        services.peerView?.invalidate?.();
         conn.player = null;
         if (toSave.length) {
           try {
@@ -1988,10 +2017,6 @@ export function createGameServer(options = {}) {
             for (const q of toSave) {
               if (q === cur) orphans.set(cur.id, cur);
               else q.dirty = true;
-            }
-            if (!closing) {
-              broadcastState(true);
-              runtime.sync();
             }
             return sendError(ws, 'Could not finalize saving your previous character; switch cancelled.', { code: 'SWITCH_SAVE_FAILED' });
           }
@@ -2038,11 +2063,11 @@ export function createGameServer(options = {}) {
       existing.arriving = conn.arrival === true;
       existing.delta = conn.delta === true;
       existing.patch = conn.patch === true;
+      existing.compact = conn.compact;
       conn.player = existing;
       runtime.resetSync(existing);
       send(ws, { type: 'welcome', id: existing.id, ...welcome, ...(conn.arrival ? { arrival: true } : {}), player: publicPlayer(existing) });
-      broadcastState(true);
-      runtime.sync();
+      sendBaseline(existing);
       return;
     }
     if (serverFull()) return fatal(ws, CLOSE.FULL, 'server full');
@@ -2072,6 +2097,7 @@ export function createGameServer(options = {}) {
       arriving: conn.arrival === true,
       delta: conn.delta === true,
       patch: conn.patch === true,
+      compact: conn.compact,
     };
     conn.player = p;
     players.set(p.id, p);
@@ -2082,8 +2108,7 @@ export function createGameServer(options = {}) {
       console.error('[game] failed to save joined character:', err.message);
     }
     send(ws, { type: 'welcome', id: p.id, ...welcome, ...(conn.arrival ? { arrival: true } : {}), player: publicPlayer(p) });
-    broadcastState(true);
-    runtime.sync();
+    sendBaseline(p);
   }
 
   function handleInput(conn, msg) {
@@ -2243,6 +2268,7 @@ export function createGameServer(options = {}) {
         await Promise.all(done);
         persist([...players.values()]);
         runtime.ctx.emit('shutdown');
+        await geometry?.close();
         players.clear();
         wss.close();
         await new Promise((resolve) => {

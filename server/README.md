@@ -41,6 +41,7 @@ ARENA2_DIR=/srv/daggerfall/arena2 npm start
 | `COOKIE_SECURE` | `1` | `0` uses a non-`__Host-` cookie for plain-HTTP dev hosts. Accepted only with `--dev`. |
 | `ALLOW_GUESTS` | `0` | `1` lets `/ws` admit unauthenticated guests for local testing. Accepted only with `--dev`. |
 | `LOCAL_ASSETS` | on when eligible | `0` turns off the loopback-only ARENA2 preselection described below. |
+| `GEOMETRY_WORKERS` | up to `2` | Collision workers for the production feature set with ARENA2. Set `0` for inline builds or `1`–`8` for a fixed pool. Each worker holds private archive caches. See [measurements and tuning](../docs/performance-validation.md). |
 | `MAX_PLAYERS` | `2000` | Concurrent joined players. `0` removes the cap. |
 | `WORLD_HALF_EXTENT` | `512` | Positions are clamped to `[-N, N]` metres on x and z. |
 

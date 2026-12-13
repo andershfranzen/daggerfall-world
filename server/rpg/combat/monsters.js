@@ -306,6 +306,11 @@ export const HUMAN_BY_ID = new Map(HUMAN_CLASSES.map((h) => [h.id, h]));
 /** Every enemy combat can spawn: monsters 0-38 and 40-42, classes 128-145 and the City Watch (146). */
 export const ENEMY_BY_ID = new Map([...MONSTER_BY_ID, ...HUMAN_BY_ID]);
 export const isKnownEnemy = (id) => ENEMY_BY_ID.has(id);
+// EnemyBasics.MobileEnemy.ParrySounds and WeaponManager.WeaponDamage.
+// Presentation only, after the armed attack's to-hit roll failed.
+const PARRY_SOUNDS = new Set([7, 8, 12, 15, 21, 24, 25, 26, 27, 31, 36, 38, 129, 130,
+  133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146]);
+export const hasParrySound = (id) => PARRY_SOUNDS.has(id);
 /** Classic bow use (EnemyMotor.hasBowAttack). */
 export const hasBowAttack = (e) => !!e.human && e.ranged1 && (!e.castsMagic || e.ranged2);
 

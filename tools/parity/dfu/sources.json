@@ -1,0 +1,25 @@
+{
+  "revision": "3d85a283672a4955e32992097ea7719e896dbadb",
+  "files": {
+    "Assets/Resources/StartingSpells.txt": "bcb98d999718fa7b8eae3faf68592de579dbaa7abdbbbd972d2d9c25843be3e6",
+    "Assets/Resources/WeatherTable.json": "c03a43393d18d7a9db1e278592ca1cc3e289c24940e5b9f578db77939a730a00",
+    "Assets/Scripts/API/BsaFile.cs": "167637f6a20e546701e627a81da4e1a64427ac1a1a1c9e9c967a42934e872cda",
+    "Assets/Scripts/API/ClassFile.cs": "ec601347379e04e50431720ea3004e4177543711d283e0b9fa7c215270f80240",
+    "Assets/Scripts/API/DFCareer.cs": "3aaf2adcca838f7c42c25ff6abf5e8bccd28ff5cfad5989ba57dabaa0283bc6d",
+    "Assets/Scripts/API/DFLocation.cs": "5a9da091c7541052ea2648df6ceaa08318f59c3035a1770cf85a1474af719195",
+    "Assets/Scripts/API/DFRegion.cs": "c12f97ef62eb06f3c81fe69d5feaf3aa3bf81322a44d505d5bd909158d685f73",
+    "Assets/Scripts/API/FileProxy.cs": "b483644bd1f460fc6ffaeace692dff5f0dd1ec052a351b1765c700799da3179f",
+    "Assets/Scripts/API/MagicItemsFile.cs": "a9070e616262ea5039cb78ec52a2117e3d206d03cf16a8adbab64e131f27abbb",
+    "Assets/Scripts/API/MapsFile.cs": "a3c7d44d56bb5bbc756832434fbcdc16891d476f439d458a71a37bfdd71824da",
+    "Assets/Scripts/API/PakFile.cs": "102edee32dde03feb3c7ac2725653863449f01509505883a5a4af47764335af2",
+    "Assets/Scripts/API/PatchList.cs": "dca53aa3b6b4107cb53c10fb0780cdf174f33347617e0b656483d6762a8acd4a",
+    "Assets/Scripts/API/Save/SpellRecord.cs": "bda51547eb9c46e35d286da47b928ffa06d445908932176eacaac638b64480d7",
+    "Assets/Scripts/Game/Entities/DaggerfallSkills.cs": "ac30ffb76e053214aaad28c49d9a9bb482e3585d935357257a15615f8093b4e0",
+    "Assets/Scripts/Game/Formulas/FormulaHelper.cs": "8f2d5286add95aab0ca279543debc0ff7d1a25bbc6d1e6aa1aba7a83a3773bc6",
+    "Assets/Scripts/Game/MagicAndEffects/EntityEffectBroker.cs": "4428a80493be9cb6a0089b1ad089d02651e49e9c6483dcac88b702cde41428b4",
+    "Assets/Scripts/Game/Utility/TravelTimeCalculator.cs": "c0d929ec298eaa55af774a6061df71390ba1078658e049b2a8c27ca09e198d32",
+    "Assets/Scripts/Utility/DaggerfallDateTime.cs": "3d63bd8cfe922e1b816461048bfcfd871a0d3e16e38872ec77481cb21ba8a9c0",
+    "Assets/Scripts/Utility/DaggerfallSpellReader.cs": "2e638435b7bfc21e15d4362ec0cde6386f546b061a99c58ab94af0eb6e6f8275",
+    "LICENSE": "6e5e22fa760938ab398743150787896bd20fcf4936aad0122704700bad1e669a"
+  }
+}

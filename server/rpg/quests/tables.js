@@ -20,7 +20,8 @@ export const STATIC_MESSAGES = Object.freeze({
   questlogentry: 1010,
   questtimelapse: 1045,
 });
-export const MSG = Object.freeze({ OFFER: 1000, REFUSE: 1001, ACCEPT: 1002, FAIL: 1003, COMPLETE: 1004 });
+export const MSG = Object.freeze({ OFFER: 1000, REFUSE: 1001, ACCEPT: 1002, FAIL: 1003, COMPLETE: 1004,
+  DURING: 1005, FAILURE_RUMOUR: 1006, SUCCESS_RUMOUR: 1007, SUCCESS_GREETING: 1008, FAILURE_GREETING: 1009 });
 
 /** Foe classes: script name -> mobile id (Quests-Foes). */
 const FOE_ROWS = [

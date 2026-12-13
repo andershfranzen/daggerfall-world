@@ -105,6 +105,8 @@ export function expand(text, def, inst, ctx, _pass = 0) {
       return m;
     }
     const { r, k } = hit;
+    // QuestMacroHelper reveals only the resource's true name, never a town or title.
+    if (us === '_' && ['place', 'person', 'item'].includes(r.kind)) ctx.onName?.(r.kind, k);
     if (eq === '==') {
       const fac = factionOf(r, k, inst, ctx);
       return fac ? stripArticle(fac) : m;
@@ -155,7 +157,7 @@ export function expand(text, def, inst, ctx, _pass = 0) {
 }
 
 /** Building name for a place ("the tavern", "a house"); the town is a separate macro. */
-function placeLabel(pl, townName) {
+export function placeLabel(pl, townName) {
   if (pl.buildingName) return pl.buildingName;
   if (pl.label) return `the ${pl.label.toLowerCase()}`;
   const b = pl.building ? pl.building.replace(/\d+$/, '').toLowerCase() : '';
@@ -174,8 +176,9 @@ function placeLabel(pl, townName) {
 
 function clockDays(c, now) {
   if (!c) return 'a few';
-  const left = c.running && c.endAt !== null ? Math.max(0, c.endAt - now) : c.total;
-  return String(Math.max(1, Math.round(left / 1440)));
+  // Clock.GetDaysString rounds every fraction of a day upwards.
+  const left = c.done ? 0 : c.running && c.endAt !== null ? c.endAt - now : c.remaining ?? c.total;
+  return String(Math.max(0, Math.ceil(left / 1440)));
 }
 
 function factionOf(r, k, inst, ctx) {

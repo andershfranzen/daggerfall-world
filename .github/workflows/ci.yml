@@ -28,6 +28,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Check gameplay observations and pinned Daggerfall Unity results
+        run: npm run parity
+
       - name: Run test suite
         run: npm test
 

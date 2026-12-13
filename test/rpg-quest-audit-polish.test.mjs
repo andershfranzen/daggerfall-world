@@ -99,7 +99,9 @@ Clock _2ndparton_ 4.00:00 0.00:00
     assert.match(res.text, /Bring the ruby to a house within 5 days \(or 4 days, or 3 days\)\./);
     assert.match(res.text, /Your faction is the Fighters Guild and the Divines watch over the Lyrezi\./);
     assert.doesNotMatch(res.text, /\bthe\s+the\b/i, 'no duplicate articles');
-    assert.match(res.text, /Contact lives at a local building\./, 'public home place renders readable English');
+    assert.match(res.text, /Contact lives at a house\./, 'Resident1 gets a residence');
+    inst.places['home.contact'].building = 'public'; // legacy saved site
+    assert.equal(expand('__contact__', def, inst, {}).text, 'a local building');
     assert.doesNotMatch(res.text, /\bat public\b/i, 'never leaks raw "public" building code');
   });
 

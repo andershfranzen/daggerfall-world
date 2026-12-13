@@ -295,7 +295,7 @@ test('Fighters Guild: progression 0 -> 9, repair discounts, quest reward scaling
   assert.match(talk(ctx, p, trainer).text, /Lord Marshal/);
   assert.equal(p.rpg.guilds.fighters.rank, 9);
   assert.equal(ctx.services.guilds.repairCost(p, 1000), 100);
-  assert.equal(ctx.services.guilds.questReward(p, 'fighters', 1000), 1900);
+  assert.equal(ctx.services.guilds.questReward(p, 'fighters', 1000), 1898, 'DFU truncates the multiplier to 486/256');
 });
 
 // ------------------------------------------------------------------------------------------- All 8 Temples

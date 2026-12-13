@@ -307,6 +307,8 @@ export function createGameplayApi(host = {}) {
   let sceneSeq = 0;
   let target = null;
 
+  let peers = [];
+  const peersById = new Map();
   const api = {
     state: null,
     files: [],
@@ -363,9 +365,14 @@ export function createGameplayApi(host = {}) {
     /** Camera adjusters run in order each frame: (camera, {dt, now, moving, footY}) => camera | undefined. */
     viewTransforms: [],
     /** Other players at interpolated positions for the current frame: [{id,name,x,y,z,yaw,moving}]. */
-    peers: [],
+    get peers() { return peers; },
+    set peers(frame) {
+      peers = frame;
+      peersById.clear();
+      for (const p of frame) peersById.set(String(p.id), p);
+    },
     /** One interpolated peer by id, or null. */
-    peer(id) { return api.peers.find((p) => p.id === String(id)) ?? null; },
+    peer(id) { return peersById.get(String(id)) ?? null; },
 
     on(name, fn) {
       if (typeof fn !== 'function') throw new TypeError('api.on needs a function');

@@ -4,6 +4,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   dfRandom, fullName, interiorPeople, exteriorPeople, dungeonPeople, servicesFor, regionFactions, effectiveFaction,
@@ -256,8 +257,8 @@ describe('server feature with a source', () => {
   });
 });
 
-const ARENA2 = fileURLToPath(new URL('../gamedata/DaggerfallGameFiles/arena2/', import.meta.url));
-describe('with the operator’s ARENA2', { skip: !existsSync(`${ARENA2}BLOCKS.BSA`) && 'no local ARENA2' }, async () => {
+const ARENA2 = process.env.ARENA2_DIR || fileURLToPath(new URL('../gamedata/DaggerfallGameFiles/arena2/', import.meta.url));
+describe('with the operator’s ARENA2', { skip: !existsSync(join(ARENA2, 'BLOCKS.BSA')) && 'no local ARENA2' }, async () => {
   const { createPeopleSource } = await import('../server/rpg/npcs/world.js');
   const src = createPeopleSource(ARENA2, null, { spawnLocal: async () => ({ x: 0, z: 0 }) });
 

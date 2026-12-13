@@ -277,7 +277,8 @@ test('[asset] secret initiation choices, membership, privacy and restart after d
 
   await world.ctx.services.interiors.survey(thieves.places['l.00'].location);
   a.must('quest.use', { uid: thieves.uid, item: 'i.01' });
-  assert.match(a.events('questMessage').at(-1).text, /Steal\s.+90 days/s);
+  assert.equal(questOf(a, TG).clocks['s.00'].total, 90 * 1440 + 1, 'QBN specifies 90 days and one minute');
+  assert.match(a.events('questMessage').at(-1).text, /Steal\s.+91 days/s, 'Clock.GetDaysString rounds up');
   assert.equal(questOf(a, TG).clocks['s.00'].running, true);
   await stageQuestSite(world, a, thieves, 'l.00');
   const clothing = await questEntity(world, a, thieves, 'item', 'i.00');
@@ -562,6 +563,14 @@ test('[asset] Glenmoril Hircine and distinct prince demand and reward branches',
 
     await finishFoe(world, client, foe, 'daedric-longsword');
     if (index === 6) {
+      const body = world.ctx.entities.get(foe.id);
+      assert.ok(body.dead && body.lootable);
+      const letter = questOf(client, inst.name).items['i.01'];
+      assert.equal(letter.held, false, 'the letter is on the body until searched');
+      assert.equal(letter.corpse, body.id);
+      standBeside(world, client, body);
+      client.must('combat.loot', { targetId: body.id });
+      assert.equal(client.act('combat.loot', { targetId: body.id }).ok, false);
       assert.equal(questOf(client, inst.name).items['i.01'].held, true);
       assert.equal(questOf(client, inst.name).items['i.01'].holder, null);
       client.must('quest.use', { uid: inst.uid, item: 'i.01' });
@@ -1013,6 +1022,12 @@ describe('[asset] secret invitations and supernatural quest rolls', () => {
     const place = await until(world, () => { const i = a.character.quests.active.find((q) => q.uid === inst.uid); return i?.places['l.00']?.revealed && i.places['l.00']; }, 'the revealed dungeon');
     assert.ok(place.interior?.startsWith('dungeon:'), place.interior);
 
+    // The character entered Daggerfall through a portal, so lastTown still
+    // names Gothway Garden. The timer must use the guild's actual map pixel.
+    const leg = s.travel.questClockMinutes({ rpg: { location: CITY } }, place.location);
+    assert.equal(inst.clocks['s.03'].total, Math.trunc(Math.max(1440, leg) * 2.5));
+    assert.equal(s.travel.lookup(place.location).dungeonType, 0);
+
     // Restart before setting out: the quest, its letter and the trigger state persist.
     const aid = a.id;
     world.restart();
@@ -1025,7 +1040,13 @@ describe('[asset] secret invitations and supernatural quest rolls', () => {
 
     // The vampire waits on a quest spawn marker in the revealed dungeon.
     await enterDungeon(world, a2, place.location);
+    const active = questOf(a2, 'P0A01L00');
+    assert.ok(active, 'the outward trip fits the quest clock');
     const foe = await until(world, () => a2.state.entities.find((e) => e.kind === 'monster' && e.quest && !e.dead), 'the quest vampire');
+    const at = questOf(a2, 'P0A01L00').foes['f.00'].spawnAt;
+    const markers = await world.ctx.services.npcs.questSpawn(place.interior);
+    assert.ok(markers.some(m => m.key === at.id && m.x === at.x && m.z === at.z), 'authored vampire marker');
+    t.diagnostic(`P0A01L00 • ${place.interior} • ${at.id} • travel ${a2.character.travel.lastTrip.minutes} of ${active.clocks['s.03'].total} minutes`);
     // FIXTURE SETUP: a vampire (minMetal silver) needs a silver blade; the character starts with iron.
     const blade = s.giveItem(p2, 'silver-longsword', 1);
     const bladeId = (blade?.id ?? a2.character.inventory.find((i) => /silver/i.test(i.template ?? i.name ?? ''))?.id);

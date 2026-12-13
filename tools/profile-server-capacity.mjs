@@ -10,20 +10,23 @@
 //   node tools/profile-server-capacity.mjs                  # full matrix: 25, 50, 100, 200, 350 x (1-town, 8-towns)
 //   node tools/profile-server-capacity.mjs --quick          # fast smoke run: 25, 50 x (1-town, 8-towns)
 //   node tools/profile-server-capacity.mjs --counts=25,100 --duration=6000 --json=/tmp/out.json
+//   node tools/profile-server-capacity.mjs --quick --start-at=2026-12-13T14:15:39Z
 
 import { fork } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { cpus, platform, arch, totalmem } from 'node:os';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import WebSocket from 'ws';
 import { createGameServer } from '../server/game.js';
 import { openStore } from '../server/db.js';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const localData = fileURLToPath(new URL('../gamedata/DaggerfallGameFiles/arena2/', import.meta.url));
+const arena2Dir = process.env.ARENA2_DIR || (existsSync(localData) ? localData : null);
 
 // 8 Iliac Bay towns (7 CLASSIC_STARTERS + Betony) for the spread-across-8-towns topology.
-const EIGHT_TOWNS = Object.freeze([
+export const EIGHT_TOWNS = Object.freeze([
   'town:Daggerfall/Gothway Garden',
   'town:Daggerfall/Daggerfall',
   'town:Glenpoint/Glenpoint',
@@ -31,7 +34,7 @@ const EIGHT_TOWNS = Object.freeze([
   'town:Sentinel/Sentinel',
   'town:Lainlyn/Lainlyn',
   'town:Wayrest/Wayrest',
-  'town:Betony/Betony',
+  'town:Betony/Kirkbeth Hamlet',
 ]);
 
 function parseArgs(argv) {
@@ -43,6 +46,7 @@ function parseArgs(argv) {
     durationMs: null,
     saveIntervalMs: null,
     jsonPath: null,
+    startAt: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -64,6 +68,12 @@ function parseArgs(argv) {
       opts.durationMs = Number.parseInt(arg.slice('--duration='.length), 10);
     } else if (arg.startsWith('--save-interval=')) {
       opts.saveIntervalMs = Number.parseInt(arg.slice('--save-interval='.length), 10);
+    } else if (arg.startsWith('--start-at=')) {
+      const value = arg.slice('--start-at='.length);
+      opts.startAt = Date.parse(value);
+      if (!Number.isFinite(opts.startAt) || !value.endsWith('Z')) {
+        throw new Error('--start-at requires a UTC timestamp such as 2026-12-13T14:15:39Z');
+      }
     } else if (arg.startsWith('--json=')) {
       opts.jsonPath = arg.slice('--json='.length);
     }
@@ -128,8 +138,12 @@ async function runServerRole() {
   let lastRuntimeTickEnd = 0;
   let awaitingSnapshotSync = false;
   let tickLocomotionAcc = 0;
+  let stepStart = 0;
+  let startHour = null;
+  const snapshots = [];
 
   function resetMetrics() {
+    snapshots.length = 0;
     locomotionSamples = [];
     runtimeTickSamples = [];
     broadcastSamples = [];
@@ -145,6 +159,14 @@ async function runServerRole() {
   process.on('message', async (msg) => {
     try {
       if (msg.cmd === 'start') {
+        // Each benchmark server has a disposable process and database. Replay
+        // the same daylight and weather window without freezing elapsed time.
+        // Leave the parent, clients, monotonic timers and production untouched.
+        if (Number.isFinite(msg.startAt)) {
+          const wallNow = Date.now;
+          const offset = msg.startAt - wallNow();
+          Date.now = () => wallNow() + offset;
+        }
         const instrumentedOpenStore = (dbPath) => {
           const store = openStore(dbPath);
           const origSave = store.saveCharacters.bind(store);
@@ -174,6 +196,7 @@ async function runServerRole() {
           host: '127.0.0.1',
           port: 0,
           allowGuests: true,
+          arena2Dir,
           maxPlayers: 2000,
           dbPath: ':memory:',
           saveIntervalMs: msg.saveIntervalMs,
@@ -189,6 +212,7 @@ async function runServerRole() {
           server.runtime.ctx.services.stepPlayer = function wrappedStepPlayer(...args) {
             if (!collecting) return origStep.apply(this, args);
             const t0 = performance.now();
+            if (!stepStart) stepStart = t0;
             try {
               return origStep.apply(this, args);
             } finally {
@@ -215,6 +239,7 @@ async function runServerRole() {
               // (e.g. join/leave/action) are never mistaken for tick broadcastState().
               queueMicrotask(() => {
                 awaitingSnapshotSync = false;
+                stepStart = 0;
               });
             }
           }
@@ -222,15 +247,17 @@ async function runServerRole() {
 
         server.runtime.sync = function wrappedRuntimeSync(...args) {
           const t0 = performance.now();
-          if (collecting && awaitingSnapshotSync && args.length === 0) {
+          if (collecting && awaitingSnapshotSync && args[0] === undefined) {
             awaitingSnapshotSync = false;
             broadcastSamples.push(t0 - lastRuntimeTickEnd);
           }
           try {
             return origSync.apply(this, args);
           } finally {
-            if (collecting && args.length === 0) {
-              runtimeSyncSamples.push(performance.now() - t0);
+            if (collecting && args[0] === undefined) {
+              const end = performance.now();
+              runtimeSyncSamples.push(end - t0);
+              if (stepStart) snapshots.push(end - stepStart);
             }
           }
         };
@@ -239,6 +266,8 @@ async function runServerRole() {
         elMonitor.enable();
 
         const addr = await server.start();
+        const services = Object.values(server.runtime.ctx.services);
+        await Promise.all(services.map(service => service?.ready).filter(ready => ready?.then));
         baseMem = process.memoryUsage();
         process.send({ type: 'started', port: addr.port, baseMem });
       } else if (msg.cmd === 'assign-topology') {
@@ -255,6 +284,15 @@ async function runServerRole() {
           p.z = Math.sin(angle) * radius;
           p.dirty = true;
         }
+        if (arena2Dir) {
+          const { collision, npcs } = server.runtime.ctx.services;
+          await Promise.all([...new Set(players.map(p => p.rpg.location))].map(async id => {
+            const [area] = await Promise.all([collision.whenSettled(id), npcs.ready(id)]);
+            if (area.status !== 'ready' || npcs.status(id).status !== 'ready') {
+              throw new Error(`Cannot benchmark unready area ${id}: ${area.reason ?? npcs.status(id).status}`);
+            }
+          }));
+        }
         server.runtime.sync();
         process.send({
           type: 'topology-assigned',
@@ -262,6 +300,8 @@ async function runServerRole() {
           townCount: new Set(players.map((p) => p.rpg.location)).size,
         });
       } else if (msg.cmd === 'begin-measure') {
+        // The street population changes at dawn and dusk, independently of player count.
+        startHour = server.runtime.ctx.services.worldClock?.()?.hour ?? null;
         resetMetrics();
         collecting = true;
         process.send({ type: 'measuring' });
@@ -270,7 +310,8 @@ async function runServerRole() {
         const wallMs = performance.now() - wallStart;
         const cpuDelta = process.cpuUsage(cpuStart);
         const endMem = process.memoryUsage();
-        const playerCount = server.runtime.ctx.players.size;
+        const people = [...server.runtime.ctx.players.values()];
+        const playerCount = people.length;
 
         const elp = {
           p50: r2(elMonitor.percentile(50) / 1e6),
@@ -292,12 +333,28 @@ async function runServerRole() {
         const rssKbPerPlayer = playerCount > 0 ? (endMem.rss - baseMem.rss) / 1024 / playerCount : 0;
         const heapKbPerPlayer = playerCount > 0 ? (endMem.heapUsed - baseMem.heapUsed) / 1024 / playerCount : 0;
 
+        // Separate synchronous action probe, outside the CPU and movement window.
+        const actions = [];
+        for (let i = 0; i < 24 && people.length; i++) {
+          const start = performance.now();
+          const result = server.runtime.act(people[0], 'combat.ready', { ready: false });
+          if (!result.ok) throw new Error(result.error);
+          if (i >= 4) actions.push(performance.now() - start);
+        }
         process.send({
           type: 'metrics',
           metrics: {
             wallMs: r2(wallMs),
             playerCount,
             entityCount: server.runtime.entities.size,
+            startHour,
+            endHour: server.runtime.ctx.services.worldClock?.()?.hour ?? null,
+            geometry: arena2Dir ? 'ARENA2' : 'open plane',
+            sceneCounts: Object.values(Object.groupBy(people, p => p.rpg.location)).map(group => group.length),
+            tickHz: r2(runtimeTickSamples.length / wallSec),
+            snapshot: formatPhase(statsOf(snapshots)),
+            snapshotOver40: snapshots.filter(ms => ms > 40).length,
+            action: formatPhase(statsOf(actions)),
             eventLoopMs: elp,
             cpu: {
               userMsPerSec: r2(cpuUserMsPerSec),
@@ -356,6 +413,7 @@ function formatPhase(s) {
 async function runClientsRole() {
   const clients = [];
   let measuring = false;
+  let privateMarker, privateMessages;
   let measureStart = 0;
   let totalBytes = 0;
   let totalMsgs = 0;
@@ -379,7 +437,7 @@ async function runClientsRole() {
       }, 20_000);
 
       ws.on('open', () => {
-        ws.send(JSON.stringify({ type: 'join', name: `Bench${idx + 1}`, delta: true }));
+        ws.send(JSON.stringify({ type: 'join', name: `Bench${idx + 1}`, delta: true, patch: true, compact: 1 }));
       });
 
       ws.on('message', (data) => {
@@ -397,6 +455,7 @@ async function runClientsRole() {
           return;
         }
         if (!measuring) return;
+        if (privateMarker && data.includes(privateMarker)) privateMessages++;
         totalBytes += len;
         totalMsgs += 1;
         // Fast prefix extraction avoids full JSON.parse overhead across 350 clients.
@@ -410,7 +469,11 @@ async function runClientsRole() {
         msgsByType[kind] += 1;
       });
 
-      ws.on('close', () => {
+      ws.on('close', (code, reason) => {
+        if (!client.joined) {
+          clearTimeout(timeout);
+          reject(new Error(`client ${idx} closed before welcome (${code} ${reason})`));
+        }
         if (measuring) disconnects++;
       });
 
@@ -427,8 +490,8 @@ async function runClientsRole() {
     try {
       if (msg.cmd === 'connect') {
         const url = `ws://127.0.0.1:${msg.port}/ws`;
-        // Connect in batches of 25 to avoid TCP SYN backlog drops during ramp-up.
-        const batchSize = 25;
+        // Connect in small batches to avoid TCP SYN backlog drops during ramp-up.
+        const batchSize = 10;
         for (let start = 0; start < msg.count; start += batchSize) {
           const batch = [];
           const end = Math.min(msg.count, start + batchSize);
@@ -455,6 +518,8 @@ async function runClientsRole() {
         }, 20);
         process.send({ type: 'moving' });
       } else if (msg.cmd === 'begin-measure') {
+        privateMarker = msg.privateMarker;
+        privateMessages = 0;
         totalBytes = 0;
         totalMsgs = 0;
         disconnects = 0;
@@ -482,6 +547,7 @@ async function runClientsRole() {
           metrics: {
             wallSec: r2(wallSec),
             clients: clients.length,
+            ...(privateMarker ? { privateMessages } : {}),
             disconnects,
             perClientKBps: r2(perClientBytesPerSec / 1024),
             aggregateMBps: r3(aggregateBytesPerSec / (1024 * 1024)),
@@ -519,7 +585,7 @@ async function runClientsRole() {
 // ORCHESTRATOR ROLE
 // ============================================================================
 
-function sendAndWait(child, payload, expectedType, timeoutMs = 60_000) {
+export function sendAndWait(child, payload, expectedType, timeoutMs = 60_000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
@@ -551,18 +617,18 @@ function sendAndWait(child, payload, expectedType, timeoutMs = 60_000) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function runScenario({ count, topology, durationMs, saveIntervalMs }) {
+async function runScenario({ count, topology, durationMs, saveIntervalMs, startAt }) {
   const serverChild = fork(SCRIPT_PATH, ['--role=server'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const clientChild = fork(SCRIPT_PATH, ['--role=clients'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
 
   try {
-    const started = await sendAndWait(serverChild, { cmd: 'start', saveIntervalMs }, 'started');
+    const started = await sendAndWait(serverChild, { cmd: 'start', saveIntervalMs, startAt }, 'started');
     await sendAndWait(clientChild, { cmd: 'connect', port: started.port, count }, 'connected', 90_000);
     await sendAndWait(serverChild, { cmd: 'assign-topology', topology }, 'topology-assigned');
     await sendAndWait(clientChild, { cmd: 'start-moving' }, 'moving');
 
     // Warmup so JIT, AOI grid, and initial full snapshots settle before measurement.
-    await sleep(1200);
+    await sleep(3500);
 
     await Promise.all([
       sendAndWait(serverChild, { cmd: 'begin-measure' }, 'measuring'),
@@ -576,11 +642,15 @@ async function runScenario({ count, topology, durationMs, saveIntervalMs }) {
       sendAndWait(clientChild, { cmd: 'end-measure' }, 'metrics'),
     ]);
 
+    if (serverRes.metrics.playerCount !== count || clientRes.metrics.disconnects !== 0) {
+      throw new Error(`Only ${serverRes.metrics.playerCount}/${count} remained, ${clientRes.metrics.disconnects} disconnects`);
+    }
     return {
       count,
       topology,
       durationMs,
       saveIntervalMs,
+      startAt: startAt == null ? null : new Date(startAt).toISOString(),
       server: serverRes.metrics,
       network: clientRes.metrics,
     };
@@ -602,6 +672,11 @@ function printSummaryTable(results) {
   const header = [
     pad('Topology', 9),
     pad('N', 4, true),
+    pad('Entities', 8, true),
+    pad('Hours', 5, true),
+    pad('Hz', 5, true),
+    pad('Snap95', 7, true),
+    pad('Act50', 7, true),
     pad('EL p50', 7, true),
     pad('EL p95', 7, true),
     pad('EL p99', 7, true),
@@ -617,6 +692,7 @@ function printSummaryTable(results) {
     pad('rSync', 6, true),
     pad('pers', 6, true),
   ].join(' | ');
+  console.log(`Geometry: ${arena2Dir ? 'ARENA2' : 'open plane'}. Snap95 is snapshot tick p95, Act50 is combat.ready median (ms).`);
   console.log(header);
   console.log('-'.repeat(header.length));
 
@@ -626,6 +702,11 @@ function printSummaryTable(results) {
     const row = [
       pad(r.topology, 9),
       pad(r.count, 4, true),
+      pad(s.entityCount, 8, true),
+      pad(s.startHour == null ? '-' : `${s.startHour}-${s.endHour}`, 5, true),
+      pad(s.tickHz.toFixed(1), 5, true),
+      pad(s.snapshot.p95Ms.toFixed(1), 7, true),
+      pad(s.action.p50Ms.toFixed(1), 7, true),
       pad(`${s.eventLoopMs.p50.toFixed(1)}`, 7, true),
       pad(`${s.eventLoopMs.p95.toFixed(1)}`, 7, true),
       pad(`${s.eventLoopMs.p99.toFixed(1)}`, 7, true),
@@ -674,8 +755,10 @@ async function main() {
         topology,
         durationMs: opts.durationMs,
         saveIntervalMs: opts.saveIntervalMs,
+        startAt: opts.startAt,
       });
       results.push(res);
+      if (opts.jsonPath) writeFileSync(opts.jsonPath, JSON.stringify({ host: hostInfo, results }, null, 2));
       console.log(
         `done (EL p99=${res.server.eventLoopMs.p99}ms, CPU=${res.server.cpu.totalMsPerSec}ms/s, ` +
         `bcast=${res.server.phases.broadcastState.avgMs}ms, rSync=${res.server.phases.runtimeSync.avgMs}ms, ` +
@@ -687,12 +770,11 @@ async function main() {
   printSummaryTable(results);
 
   if (opts.jsonPath) {
-    writeFileSync(opts.jsonPath, JSON.stringify({ host: hostInfo, results }, null, 2));
     console.log(`\n[profile] Wrote raw JSON results to ${opts.jsonPath}`);
   }
 }
 
-main().catch((err) => {
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) main().catch((err) => {
   console.error('[profile] FATAL:', err);
   process.exit(1);
 });

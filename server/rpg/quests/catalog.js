@@ -11,7 +11,7 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { readQbn, decompileQbn, SECTION } from './qbn.js';
 import { readQrc } from './qrc.js';
-import { parseQuest } from './script.js';
+import { key, parseQuest } from './script.js';
 import { analyseQuest } from './engine.js';
 import { GROUP_BY_PREFIX } from './tables.js';
 import { CORRECTIONS } from './corrections.js';
@@ -76,6 +76,54 @@ function findFile(dir, base, ext) {
   const want = `${base}${ext}`.toLowerCase();
   const f = files.find((x) => x.toLowerCase() === want);
   return f ? join(dir, f) : null;
+}
+
+// Classic QBNs can interleave 'clicked', a reset of that click, then payment.
+// Grouping by owner would otherwise issue the reward before the reset can run.
+// Recognize the actual state references, without depending on quest names.
+function bindClickRequirements(def, qbn, symbols) {
+  const states = new Map(symbols.filter(s => s.section === SECTION.STATE).map(s => [s.index, key(s.symbol)]));
+  const tasks = new Map(def.tasks.map(t => [key(t.symbol), t]));
+  const clicks = new Map();
+  for (const [k, t] of tasks) {
+    const click = t.actions.find(a => a.name === 'clickedNpc');
+    if (click) clicks.set(k, click);
+  }
+  for (const op of qbn.ops) {
+    if (op.code !== 0x34 && op.code !== 0x35) continue;
+    const owner = states.get(op.args[0].value);
+    const task = tasks.get(owner);
+    if (!task) continue;
+    const terms = op.args.slice(1).filter(a => a.value >= 0);
+    if (op.code === 0x34) {
+      // 'when clicked and not A [and not B]' clears the click until A or B.
+      const positive = terms.filter(a => !a.not);
+      if (positive.length !== 1 || terms.length < 2) continue;
+      const target = states.get(positive[0].value);
+      const click = clicks.get(target);
+      if (!click) continue;
+      if (op.args[0].not && owner === target && task.actions.length === 2) {
+        // An inverted write to the click itself resets it on early return.
+        // Treating it as a positive 'when' would reset it AFTER the kill.
+        task.actions = [click];
+      } else {
+        const resets = task.actions.filter(a => a.name === 'clear');
+        if (!resets.length || task.actions.length !== resets.length + 1 ||
+            !resets.some(a => a.args.tasks.map(key).includes(target))) continue;
+        if (!tasks.get(target).actions.some(a => a.name === 'givePc' || a.name === 'givePcNothing')) continue;
+      }
+      click.requiresAny = terms.filter(a => a.not).map(a => states.get(a.value));
+    } else if (terms.length && terms.every(a => !a.not) && task.actions.length === 2) {
+      // Inverse clear after a disjunction (K0C01Y00). A normal clear here
+      // would suppress the audience only after the objective was satisfied.
+      const reset = qbn.ops.find(a => a.code === 7 && a.args[0].not && a.args[0].value === op.args[0].value);
+      if (!reset || reset.args.slice(1).filter(a => a.value >= 0).length !== 1) continue;
+      const click = clicks.get(states.get(reset.args[1].value));
+      if (!click) continue;
+      click.requiresAny = terms.map(a => states.get(a.value));
+      task.actions = task.actions.filter(a => a.name !== 'clear');
+    }
+  }
 }
 
 /**
@@ -178,7 +226,9 @@ export function loadCatalog({ dataPath = null, scriptsDir = null, questList = nu
         const fix = CORRECTIONS[name] ?? SPECIAL_QUESTS[name];
         const lines = fix?.adapt?.(dec.lines) ?? dec.lines;
         def = parseQuest([...lines, ...(fix?.lines ?? [])].join('\n'), { name, messages });
+        bindClickRequirements(def, qbn, dec.symbols);
         if (fix) def.corrections = [fix.note];
+        if (fix?.successfulEndTask) def.successfulEndTask = fix.successfulEndTask;
         for (const s of dec.symbols) {
           const r = def.resources.get(s.symbol.replace(/^_+|_+$/g, '').toLowerCase());
           if (!r) continue;

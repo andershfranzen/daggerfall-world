@@ -1,7 +1,7 @@
 // O(1)-cell spatial hash grid and deterministic Area-of-Interest (AOI) culling.
 //
-// Turns worst-case O(N^2) peer visibility and broadcast in packed towns into O(N * K),
-// keeping tick + AOI queries under a few milliseconds even with 500+ players in one city.
+// Bounds each nearest-neighbor result and candidate heap. A dense cell can still
+// require scanning every player, even when only a few results are retained.
 //
 // Priority order for any viewer:
 //   1. Priority peers in the same scene (party members, active trade/duel/combat partners),
@@ -32,6 +32,36 @@ function compareId(a, b) {
 
 function compareCandidate(a, b) {
   return a.distSq - b.distSq || compareId(a.entry.id, b.entry.id);
+}
+
+// Keep the farthest accepted candidate at the root of a bounded max heap.
+// In a plaza with N occupants this limits temporary storage to the peer budget.
+function consider(heap, cap, entry, distSq) {
+  if (heap.length < cap) {
+    let i = heap.length;
+    const candidate = { entry, distSq };
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (compareCandidate(heap[parent], candidate) >= 0) break;
+      heap[i] = heap[parent];
+      i = parent;
+    }
+    heap[i] = candidate;
+    return;
+  }
+  const root = heap[0];
+  if (!root || distSq > root.distSq || (distSq === root.distSq && compareId(entry.id, root.entry.id) >= 0)) return;
+  root.entry = entry;
+  root.distSq = distSq;
+  let i = 0;
+  while (2 * i + 1 < heap.length) {
+    let child = 2 * i + 1;
+    if (child + 1 < heap.length && compareCandidate(heap[child + 1], heap[child]) > 0) child++;
+    if (compareCandidate(root, heap[child]) >= 0) break;
+    heap[i] = heap[child];
+    i = child;
+  }
+  heap[i] = root;
 }
 
 export class SpatialGrid {
@@ -168,6 +198,7 @@ export class SpatialGrid {
    * @param {Iterable<string|number>|Set<string|number>} [options.priorityIds]
    * @param {(peer: any, viewer: any) => boolean} [options.isPriority]
    * @param {(peer: any, viewer: any) => boolean} [options.filter]
+   * @param {boolean} [options.unordered=false] Skip distance ordering when the caller provides its own order.
    * @param {boolean} [options.includeSelf=false]
    * @param {boolean} [options.includeArriving=false]
    * @returns {any[]} Ordered list of peer entity references.
@@ -235,13 +266,13 @@ export class SpatialGrid {
             continue;
           }
           if (distSq <= radiusSq) {
-            nearbyCandidates.push({ entry, distSq });
+            consider(nearbyCandidates, cap, entry, distSq);
           }
         }
       }
     }
 
-    if (priorityCandidates.length > 1) priorityCandidates.sort(compareCandidate);
+    if (!options.unordered && priorityCandidates.length > 1) priorityCandidates.sort(compareCandidate);
 
     const result = [];
     for (let i = 0; i < priorityCandidates.length; i++) {
@@ -250,7 +281,11 @@ export class SpatialGrid {
 
     const remaining = cap === Infinity ? nearbyCandidates.length : Math.max(0, cap - result.length);
     if (remaining > 0 && nearbyCandidates.length > 0) {
-      if (nearbyCandidates.length > 1) nearbyCandidates.sort(compareCandidate);
+      // When the priority tier consumes part of the budget, distance still
+      // decides which candidates fit even if the caller will reorder them.
+      if (nearbyCandidates.length > 1 && (!options.unordered || remaining < nearbyCandidates.length)) {
+        nearbyCandidates.sort(compareCandidate);
+      }
       const take = Math.min(remaining, nearbyCandidates.length);
       for (let i = 0; i < take; i++) {
         result.push(nearbyCandidates[i].entry.ref);
@@ -327,4 +362,123 @@ export function createSceneSpatialIndex(options = {}) {
       entityScene.clear();
     },
   };
+}
+
+// A k-d tree for the read-only, capped snapshot path. The grid above also
+// supports incremental updates, filters and non-numeric IDs. Here all viewers
+// share the same positions and numeric ID ranks until the frame is discarded.
+const SNAPSHOT_LEAF_SIZE = 24;
+
+export class SnapshotIndex {
+  constructor(visible, radius, cap) {
+    this.peers = [...visible].sort((a, b) => a.id - b.id);
+    this.ranks = new Map();
+    const points = this.peers.map((p, rank) => {
+      this.ranks.set(p.id, rank);
+      return { rank, x: Number.isFinite(p.x) ? p.x : 0, z: Number.isFinite(p.z) ? p.z : 0 };
+    });
+    this.root = partition(points, true);
+    this.radiusSq = radius * radius;
+    this.cap = Math.min(cap, visible.length);
+    // Reuse a bounded max heap and bitset across synchronous queries. Rank
+    // breaks distance ties and lets us emit results in ID order without sorting.
+    this.distances = new Float64Array(this.cap + 1);
+    this.heap = new Uint32Array(this.cap + 1);
+    this.selected = new Uint32Array(Math.ceil(visible.length / 32));
+  }
+
+  /** Return peers in numeric ID order. Priority IDs are a deduplicated Set. */
+  query(viewer, priorityIds) {
+    const { peers, ranks, selected, heap } = this;
+    let count = 0;
+    for (const id of priorityIds) {
+      const rank = ranks.get(id);
+      if (rank === undefined || id === viewer.id || peers[rank].arriving === true) continue;
+      selected[rank >>> 5] |= 1 << rank;
+      count++;
+    }
+    this.limit = this.cap - count;
+    this.length = 0;
+    this.cutoff = this.radiusSq;
+    this.self = ranks.get(viewer.id);
+    this.x = Number.isFinite(viewer.x) ? viewer.x : 0;
+    this.z = Number.isFinite(viewer.z) ? viewer.z : 0;
+    if (this.limit > 0) this.visit(this.root);
+    for (let i = 1; i <= this.length; i++) selected[heap[i] >>> 5] |= 1 << heap[i];
+    const result = [];
+    // Enumerate the least significant set bit first in each 32-rank word.
+    for (let i = 0; i < selected.length; i++) {
+      let bits = selected[i];
+      while (bits) {
+        const bit = 31 - Math.clz32(bits & -bits);
+        result.push(peers[i * 32 + bit]);
+        bits &= bits - 1;
+      }
+      selected[i] = 0;
+    }
+    return result;
+  }
+
+  visit(node) {
+    if (node.points) {
+      const { points } = node;
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const dx = p.x - this.x, dz = p.z - this.z;
+        const d = dx * dx + dz * dz;
+        if (node.coincident && this.length === this.limit &&
+          (d > this.cutoff || (d === this.cutoff && p.rank >= this.heap[1]))) break;
+        if (d > this.cutoff || p.rank === this.self) continue;
+        if ((this.selected[p.rank >>> 5] & (1 << p.rank)) || this.peers[p.rank].arriving === true) continue;
+        this.offer(p.rank, d);
+      }
+      return;
+    }
+    const delta = (node.splitX ? this.x : this.z) - node.split;
+    this.visit(delta <= 0 ? node.left : node.right);
+    // Equal distances on the far side may still win by ID.
+    if (delta * delta <= this.cutoff) this.visit(delta <= 0 ? node.right : node.left);
+  }
+
+  offer(rank, distance) {
+    const { heap, distances } = this;
+    let i;
+    if (this.length < this.limit) {
+      i = ++this.length;
+      while (i > 1) {
+        const parent = i >>> 1;
+        if (distances[parent] > distance || (distances[parent] === distance && heap[parent] >= rank)) break;
+        heap[i] = heap[parent];
+        distances[i] = distances[parent];
+        i = parent;
+      }
+    } else {
+      if (distance === distances[1] && rank >= heap[1]) return;
+      i = 1;
+      while (2 * i <= this.length) {
+        let c = 2 * i;
+        if (c < this.length && (distances[c] < distances[c + 1] ||
+          (distances[c] === distances[c + 1] && heap[c] < heap[c + 1]))) c++;
+        if (distance > distances[c] || (distance === distances[c] && rank >= heap[c])) break;
+        heap[i] = heap[c];
+        distances[i] = distances[c];
+        i = c;
+      }
+    }
+    heap[i] = rank;
+    distances[i] = distance;
+    if (this.length === this.limit) this.cutoff = distances[1];
+  }
+}
+
+function partition(points, splitX) {
+  if (points.length <= SNAPSHOT_LEAF_SIZE) return { points };
+  // Crowded spawn points can contain hundreds of identical coordinates.
+  // Stable sorts preserve ID order among coincident points.
+  if (points.every(p => p.x === points[0].x && p.z === points[0].z)) return { points, coincident: true };
+  points.sort(splitX ? (a, b) => a.x - b.x : (a, b) => a.z - b.z);
+  const mid = points.length >>> 1;
+  const split = splitX ? points[mid].x : points[mid].z;
+  return { splitX, split, left: partition(points.slice(0, mid), !splitX),
+    right: partition(points.slice(mid), !splitX) };
 }

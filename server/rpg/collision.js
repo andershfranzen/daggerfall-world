@@ -50,6 +50,7 @@ export function createCollision(ctx, options = {}) {
   const told = new WeakMap(); // player -> "location|status" last announced
 
   const cache = new AreaCache({
+    concurrency: ctx.services.geometry?.size ?? 1,
     ...(options.cache || {}),
     load: async (location) => {
       if (fixtures[location]) return { world: fixtures[location], source: 'fixture' };
@@ -59,6 +60,7 @@ export function createCollision(ctx, options = {}) {
       ? { world: null, source: 'ARENA2' }
       : { world: openPlaneWorld(half, `open plane for ${location}`), source: 'open plane' },
     onSettled: (area) => {
+      area.announcementKey = `${area.location}|${area.status}`;
       if (area.status === 'fallback') log.warn?.(`[collision] ${area.location}: no collision geometry (${area.reason}); using an open plane`);
       if (area.status === 'unavailable') log.warn?.(`[collision] ${area.location}: ${area.reason}; holding movement until geometry loads`);
       for (const p of ctx.players.values()) if (ctx.location(p) === area.location) announce(p, area);
@@ -85,7 +87,7 @@ export function createCollision(ctx, options = {}) {
   /** Tell a player once per location/status change. Silent for the normal ready case after the first. */
   function announce(p, area) {
     if (area.status === 'loading') return;
-    const key = `${area.location}|${area.status}`;
+    const key = area.announcementKey;
     if (told.get(p) === key) return;
     told.set(p, key);
     try {
@@ -165,7 +167,12 @@ export function createCollision(ctx, options = {}) {
     b.x = p.x; b.z = p.z;
     let mods;
     try {
-      mods = normalizeMods({ ...(ctx.services.locomotionMods?.(p) ?? {}), ...(Number.isFinite(speed) && speed > 0 ? { baseSpeed: speed, mounted: true } : {}) });
+      mods = normalizeMods(ctx.services.locomotionMods?.(p) ?? {});
+      // normalizeMods returns a fresh object, so mount overrides stay local to this step.
+      if (Number.isFinite(speed) && speed > 0) {
+        mods.baseSpeed = speed;
+        mods.mounted = true;
+      }
     } catch (err) {
       log.error?.('[collision] locomotionMods failed:', err.message);
       mods = normalizeMods({});
@@ -275,6 +282,13 @@ export function createCollision(ctx, options = {}) {
       return cache.byteSize;
     },
     cachedLocations: () => [...cache.areas.keys()],
+    metrics: () => ({
+      active: cache.active, queued: cache.queue.length, bytes: cache.byteSize,
+      areas: [...cache.areas.values()].map(a => ({
+        location: a.location, status: a.status, bytes: a.world?.byteSize ?? 0,
+        queueMs: a.queueMs ?? null, loadMs: a.loadMs ?? null,
+      })),
+    }),
   };
 
   ctx.services.movePlayer = movePlayer;

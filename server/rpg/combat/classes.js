@@ -26,7 +26,7 @@ import {
   handToHandMin,
   rollRange,
   struckBodyPart,
-  successfulHit,
+  hitOutcome,
 } from './formulas.js';
 
 /** ItemBuilder.materialsByModifier, iron..daedric. */
@@ -101,6 +101,7 @@ export function rollEquipment(level, random, opts = {}) {
   const variant = Number.isInteger(opts.variant) ? opts.variant : Math.floor(random() * 2);
   const items = [];
   const armor = [100, 100, 100, 100, 100, 100, 100];
+  const shieldBonus = Array(7).fill(0);
   const pickWeapon = (list) => {
     const base = list[Math.floor(random() * list.length)];
     const materialIndex = randomMaterial(level, random);
@@ -118,7 +119,10 @@ export function rollEquipment(level, random, opts = {}) {
       items.push(shield);
       // Shield values ignore material: buckler 1 on left arm and hands; round shield 2 also on legs.
       const [value, parts] = shield === 'buckler' ? [1, [2, 4]] : [2, [2, 4, 5]];
-      for (const p of parts) armor[p] -= value * 5;
+      for (const p of parts) {
+        shieldBonus[p] = value * 5;
+        armor[p] -= shieldBonus[p];
+      }
     } else if (dice100(chance, random)) {
       const base = OFFHAND_WEAPONS[Math.floor(random() * OFFHAND_WEAPONS.length)];
       items.push(`${WEAPON_MATERIALS[randomMaterial(level, random)]}-${base}`);
@@ -134,13 +138,15 @@ export function rollEquipment(level, random, opts = {}) {
     items.push(`${material}-${piece}`);
     if (part >= 0) armor[part] -= armorValueOf(material) * 5;
   }
-  if (Number.isFinite(opts.monsterArmor)) {
-    // Monsters keep the better of their definition (ArmorValue * 5) and their equipment.
-    for (let i = 0; i < 7; i++) if (armor[i] > opts.monsterArmor) armor[i] = opts.monsterArmor;
-  } else {
-    for (let i = 0; i < 7; i++) if (armor[i] > 60) armor[i] = 60; // class enemies clamp to 60
+  // Keep the better of natural armour (60 for classes) and equipment.
+  // A shield may add less than its full bonus, or nothing, after this cap.
+  const cap = Number.isFinite(opts.monsterArmor) ? opts.monsterArmor : 60;
+  for (let i = 0; i < armor.length; i++) {
+    const withoutShield = Math.min(cap, armor[i] + shieldBonus[i]);
+    armor[i] = Math.min(cap, armor[i]);
+    shieldBonus[i] = withoutShield - armor[i];
   }
-  return { weapon, items, armor, variant };
+  return { weapon, items, armor, shieldBonus, variant };
 }
 
 export const CITY_WATCH_CAREER = 18;
@@ -180,7 +186,8 @@ export function classAttack({ attackerView, skill, weapon, targetView, random })
   const part = struckBodyPart(random);
   let toHit = skill;
   if (weapon) toHit += weapon.materialMod * 10;
-  if (!successfulHit(attackerView, targetView, toHit, part, random)) return { damage: 0, hit: false, part };
+  const outcome = hitOutcome(attackerView, targetView, toHit, part, random);
+  if (outcome !== 'hit') return { damage: 0, hit: false, part, blocked: outcome === 'block' };
   let damage;
   if (weapon) {
     damage = rollRange(weapon.min, weapon.max, random) + damageModifier(attackerView.strength) + weapon.materialMod;

@@ -92,6 +92,7 @@ export function parseResource(line) {
     const i = rest.findIndex((x) => x.toLowerCase() === name);
     return i >= 0 ? rest[i + 1] : undefined;
   };
+  if (['item', 'person', 'place'].includes(kind) && opt('rumors')) res.rumorMessage = Number(opt('rumors'));
   if (kind === 'item') {
     res.className = (rest[0] || '').toLowerCase();
     if (res.className === 'gold') {
@@ -122,6 +123,7 @@ export function parseResource(line) {
     const female = rest.some((x) => x.toLowerCase() === 'female');
     if (male || female) res.gender = male ? 'male' : 'female';
   } else if (kind === 'place') {
+    if (opt('anyinfo')) res.infoMessage = Number(opt('anyinfo'));
     res.scope = (rest[0] || '').toLowerCase();
     res.types = (rest[1] || '').toLowerCase().split(',').filter(Boolean);
     if (res.scope === 'permanent') res.site = rest[1] || '';

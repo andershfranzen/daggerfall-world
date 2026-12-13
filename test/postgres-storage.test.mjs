@@ -1,3 +1,4 @@
+import { executeBatch } from './support/pg-batch.mjs';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -243,7 +244,7 @@ function createMockPgPool() {
     }
 
     // Insert / upsert account_characters
-    if (sql.startsWith('INSERT INTO account_characters (account_id, player_id, username, linked_at)')) {
+    if (sql.startsWith('INSERT INTO account_characters (account_id, player_id, username, linked_at')) {
       const [account_id, player_id, username, linked_at] = params;
       const isUpsert = sql.includes('ON CONFLICT');
       if (!isUpsert && state.accountCharacters.has(String(account_id))) {
@@ -278,31 +279,8 @@ function createMockPgPool() {
       return { rows: [], rowCount: p ? 1 : 0 };
     }
 
-    if (sql.startsWith('UPDATE players SET name = $1, x = $2, z = $3, yaw = $4, rpg = $5::jsonb, last_seen = $6 WHERE id = $7')) {
-      const [name, x, z, yaw, rpgText, last_seen, id] = params;
-      const p = state.players.get(Number(id));
-      if (p) {
-        p.name = name;
-        p.x = Number(x);
-        p.z = Number(z);
-        p.yaw = Number(yaw);
-        p.rpg = JSON.parse(rpgText);
-        p.last_seen = String(last_seen);
-      }
-      return { rows: [], rowCount: p ? 1 : 0 };
-    }
-
-    // ---- world_state ----
-
-    if (sql.startsWith('INSERT INTO world_state (key, value, updated_at)')) {
-      const [key, valueText, updated_at] = params;
-      state.worldState.set(key, {
-        key,
-        value: JSON.parse(valueText),
-        updated_at: String(updated_at),
-      });
-      return { rows: [], rowCount: 1 };
-    }
+    const batch = executeBatch(state, sql, params);
+    if (batch) return batch;
 
     if (sql === 'DELETE FROM world_state WHERE key = $1') {
       const existed = state.worldState.delete(params[0]);

@@ -260,7 +260,8 @@ test('ambience: dungeon preset, quiet taverns, bubbles underwater; fall and atta
 test('dungeon darkness: ambient radius unlit, held light radius from item templates and the Light spell', () => {
   const unlit = lightFor({ minuteOfDay: 720, indoors: true, kind: 'dungeon' });
   assert.equal(unlit.light, 'ambient');
-  assert.deepEqual(unlit.fogOverride, [DUNGEON_AMBIENT_RADIUS * 0.3, DUNGEON_AMBIENT_RADIUS]);
+  assert.equal(unlit.radius, DUNGEON_AMBIENT_RADIUS);
+  assert.deepEqual(unlit.fogOverride, [unlit.radius, unlit.radius * 6], 'ambient stone remains visible beyond the player light');
   assert.ok(unlit.horizon.every((v) => v < 0.05));
   const candle = lightFor({ minuteOfDay: 720, indoors: true, kind: 'dungeon', lightRadius: LIGHT_RADIUS.candle });
   assert.equal(candle.light, 'held', 'a lit candle shows even within unlit sight');
@@ -268,7 +269,8 @@ test('dungeon darkness: ambient radius unlit, held light radius from item templa
   assert.notDeepEqual(candle.shade, unlit.shade);
   const torch = lightFor({ minuteOfDay: 720, indoors: true, kind: 'dungeon', lightRadius: 14 });
   assert.equal(torch.light, 'held');
-  assert.equal(torch.fogOverride[1], 14);
+  assert.equal(torch.radius, 14);
+  assert.ok(torch.fogOverride[1] > unlit.fogOverride[1]);
   // Building interiors are lit as before.
   assert.equal(lightFor({ minuteOfDay: 0, indoors: true, kind: 'tavern' }).fogOverride, undefined);
   assert.equal(heldLightRadius({ lightSource: { template: 'Lantern' } }), LIGHT_RADIUS.lantern);
@@ -291,12 +293,15 @@ test('renderer honours fogOverride and restoreLight clears it', async () => {
   const { applyLight, restoreLight } = await import('../client/gameplay/atmosphere/light.js');
   const r = { sunDir: [0, 1, 0], fogScale: 1 };
   applyLight(r, lightFor({ minuteOfDay: 720, indoors: true, kind: 'dungeon', lightRadius: 16 }));
-  assert.equal(r.fogOverride[1], 16);
+  assert.equal(r.dungeonLightRadius, 16);
+  assert.deepEqual(r.fogOverride, [16, 96]);
   applyLight(r, lightFor({ minuteOfDay: 720, indoors: false }));
   assert.equal(r.fogOverride, null);
+  assert.equal(r.dungeonLightRadius, 0);
   applyLight(r, lightFor({ minuteOfDay: 720, underwater: true }));
   restoreLight(r);
   assert.equal(r.fogOverride, null);
+  assert.equal(r.dungeonLightRadius, 0);
 });
 
 test('held light gutters below 3 condition (DFU EnablePlayerTorch)', async () => {

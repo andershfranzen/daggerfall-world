@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "revision": "3d85a283672a4955e32992097ea7719e896dbadb",
+  "source": "1372179f02567907a59ead37b18551f09f709085ffd904fe4f7a8ae85d412573",
+  "inputs": "855995bfb8492d735ede87dc53ef8938e1e4ea95d012e99f084a2c31d01c5245",
+  "travel": "923ee6646fc6031882946b4b46a511839885164ecd34916e19e44c76ffb8eff4",
+  "data": "b768a98459cfe4c0432e98a7e3fef2aec0088fb74e9889e66787330efefda44b",
+  "groups": {
+    "archives": {
+      "rows": 11794,
+      "sha256": "fd2c97649b34802a18262629b4cc2dd472c1d8d731f97e24eeebb164793efd11"
+    },
+    "locations": {
+      "rows": 15251,
+      "sha256": "a06784b9c7f316db6debbdc89e4fdb089508914f27291a47e33c1fff0b69abe6"
+    },
+    "exteriors": {
+      "rows": 15251,
+      "sha256": "4875072ca05bac5c559d74be40e0ced9faf2221fdd2aa1bc2fc7e4554d179eaf"
+    },
+    "dungeons": {
+      "rows": 4232,
+      "sha256": "0d947b531d8c70061195df1c3c0151efe341673aff5b5d25b186a75302c94541"
+    },
+    "careers": {
+      "rows": 18,
+      "sha256": "26cda75d7dd64516f23e6bca29b4f86f1909ae107d193510688c065954cd5b28"
+    },
+    "items": {
+      "rows": 59,
+      "sha256": "bc33394a8a24ceff5836b103a5715167398c677ccac4dfed789bcfdd701d7e3e"
+    },
+    "spells": {
+      "rows": 89,
+      "sha256": "0602219754c0cdc294b869fa91aa963b41d9213e9b4ed69eb06e0bd5ccedeb0e"
+    },
+    "casting": {
+      "rows": 712,
+      "sha256": "58d30017678625543998d8ea6e5e2c0fbbb81c98deeb2b9680d1e8d72012886b"
+    },
+    "normalized": {
+      "rows": 32,
+      "sha256": "4f4c0bc3d49620cb9768478c1d48558461218f5e186828db80aa2b88dd509af2"
+    },
+    "climate": {
+      "rows": 500,
+      "sha256": "21d26d23586a1941976aa357322157f8fbc7e6086b851018c90f27d6bd7c862b"
+    },
+    "politics": {
+      "rows": 500,
+      "sha256": "d5350e6a96b38f3d3a42a22c4f3a747e11fa1fb3a143a7f5308ec2f0d4f7ae71"
+    },
+    "attributes": {
+      "rows": 101,
+      "sha256": "17299f23dd94f335203d77eab16af6b524b6793f615ab743dd933215f3ae7dfe"
+    },
+    "magicka": {
+      "rows": 606,
+      "sha256": "806f471e511e5cb76851cca3e4690cd1c240a1a6a333a33e42700bc482add783"
+    },
+    "skills": {
+      "rows": 35,
+      "sha256": "5c1834220711a8ba8f43176d63ede7a97915b5760ecc06e65e130a3b2f43d805"
+    },
+    "advancement": {
+      "rows": 11025,
+      "sha256": "ce831d56c9a95a5cc66e86ff6460992dbc875a0f635d8772578ca1f973f0d65e"
+    },
+    "level": {
+      "rows": 400,
+      "sha256": "cd07d99aa1b76f66ee202c4391fe2a30436c30cf63db8e6ad25e9e44cf087d17"
+    },
+    "recovery": {
+      "rows": 972,
+      "sha256": "a816f72ad98a9669edaa6ef303528402e76dad04372f96cd1db87f5e8a5605e2"
+    },
+    "calendar": {
+      "rows": 2163,
+      "sha256": "5045ce83a6c896307d1562c96de73064d9dcba88640681f57953f1c7b7287ea9"
+    },
+    "prices": {
+      "rows": 350,
+      "sha256": "68b900e0e812669c3fb4821f4071a70922d2121321bd7cc198ef37971ba2eafc"
+    },
+    "trade": {
+      "rows": 5670,
+      "sha256": "1a02915432b9825ceb45850cb3c4577439f03bee3e2a86643df765a13ee844c4"
+    },
+    "repairs": {
+      "rows": 24,
+      "sha256": "0e36ecab7effeb26866b74fcdc16a795482bafeaf9f8c0bc20aa0a2723ec7251"
+    },
+    "law": {
+      "rows": 441,
+      "sha256": "17db28027e9c6626f1dbad923359f0d7f4fe1e08fda24874d105dcc9d7e3b2ae"
+    },
+    "travel": {
+      "rows": 960,
+      "sha256": "c0e0bd075b7ac29894e3231cfbde6d13e73fec4263ac208dc37e9f2ba6b7e861"
+    },
+    "weather": {
+      "rows": 24,
+      "sha256": "375cff887754288aa20cf7715ae11a6c1e06279d15ba4f4089944ad06d90eb48"
+    },
+    "starting": {
+      "rows": 7,
+      "sha256": "68c422ccd5bfdd049aacb685ee54fdbc5744d8b6d1dbdccfff936247076cfcde"
+    }
+  },
+  "unresolved": 8
+}
